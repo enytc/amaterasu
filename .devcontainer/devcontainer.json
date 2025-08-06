@@ -1,0 +1,102 @@
+{
+  "name": "Go 1.24 Development Container",
+  "image": "mcr.microsoft.com/devcontainers/go:1.24",
+  
+  // Features to add to the dev container
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": true,
+      "installOhMyZsh": true,
+      "upgradePackages": true,
+      "username": "vscode",
+      "uid": "1000",
+      "gid": "1000"
+    }
+  },
+
+  // Configure tool-specific properties
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.Go",
+        "ms-vscode.vscode-docker",
+        "ms-vscode.makefile-tools",
+        "ms-vscode.vscode-json",
+        "bradlc.vscode-tailwindcss",
+        "esbenp.prettier-vscode",
+        "ms-vscode.test-adapter-converter",
+        "hbenl.vscode-test-explorer",
+        "formulahendry.code-runner",
+        "ms-vscode.vscode-git-graph",
+        "eamodio.gitlens"
+      ],
+      "settings": {
+        "go.toolsManagement.checkForUpdates": "local",
+        "go.useLanguageServer": true,
+        "go.gopath": "/go",
+        "go.goroot": "/usr/local/go",
+        "go.lintTool": "golangci-lint",
+        "go.lintFlags": ["--fast"],
+        "go.vetFlags": ["-all"],
+        "go.testFlags": ["-v"],
+        "go.coverOnSave": true,
+        "go.coverOnSingleTest": true,
+        "go.coverageDecorator": {
+          "type": "gutter",
+          "coveredHighlightColor": "rgba(64,128,128,0.5)",
+          "uncoveredHighlightColor": "rgba(128,64,64,0.25)",
+          "coveredGutterStyle": "blockblue",
+          "uncoveredGutterStyle": "blockred"
+        },
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "files.eol": "\n",
+        "remote.extensionKind": {
+          "ms-azuretools.vscode-docker": "workspace"
+        }
+      }
+    }
+  },
+
+  // Use 'forwardPorts' to make a list of ports inside the container available locally
+  "forwardPorts": [8080, 9000],
+  
+  // Port attributes
+  "portsAttributes": {
+    "8080": {
+      "label": "Application",
+      "onAutoForward": "notify"
+    },
+    "9000": {
+      "label": "Debug",
+      "onAutoForward": "silent"
+    }
+  },
+
+  // Use 'postCreateCommand' to run commands after the container is created
+  "postCreateCommand": "go mod download && go install -a github.com/golangci/golangci-lint/cmd/golangci-lint@latest && go install -a github.com/go-delve/delve/cmd/dlv@latest",
+
+  // Comment out to connect as root instead. More info: https://aka.ms/vscode-remote/containers/non-root
+  "remoteUser": "vscode",
+
+  // Mount the Docker socket so we can use Docker from within the container
+  "mounts": [
+    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind"
+  ],
+
+  // Environment variables
+  "containerEnv": {
+    "CGO_ENABLED": "0",
+    "GOOS": "linux",
+    "GOARCH": "amd64"
+  },
+
+  // Lifecycle scripts
+  "onCreateCommand": "echo 'Container created! Go version:' && go version",
+  "updateContentCommand": "go mod download",
+  "postStartCommand": "echo 'Welcome to your Go 1.24 development environment! 🚀'"
+}
