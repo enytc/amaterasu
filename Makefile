@@ -1,4 +1,4 @@
-.PHONY: help code setup deps upgrade build run lint fmt vet docker-env docker-build docker-stop docker-clean info
+.PHONY: help code setup deps upgrade build run lint fmt vet env docker-build docker-stop docker-clean info
 
 # Variables
 APP_NAME := amaterasu
@@ -60,7 +60,7 @@ vet: ## Run go vet
 	go vet ./...
 
 # Docker
-docker-env: ## Run docker apps
+env: ## Run docker apps
 	@docker-compose up --abort-on-container-exit --remove-orphans
 
 docker-build: ## Build Docker image
