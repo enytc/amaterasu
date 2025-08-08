@@ -2,8 +2,6 @@ package grpcserver
 
 import (
     "context"
-    "crypto/tls"
-    "crypto/x509"
     "errors"
     "fmt"
     "net"
@@ -19,8 +17,6 @@ import (
 
     "google.golang.org/grpc"
     "google.golang.org/grpc/codes"
-    "google.golang.org/grpc/credentials"
-    "google.golang.org/grpc/credentials/insecure"
     "google.golang.org/grpc/health"
     healthpb "google.golang.org/grpc/health/grpc_health_v1"
     "google.golang.org/grpc/keepalive"
@@ -50,7 +46,6 @@ import (
 // Sensible defaults are applied by NewServer when zero values are provided.
 //
 // Production features:
-// - TLS (optional) with optional mTLS via ClientCAFile
 // - Health check service
 // - Server reflection (optional)
 // - Structured logging via slog
@@ -75,16 +70,7 @@ type ServerConfig struct {
     // Address to listen on, e.g. ":8080" or "127.0.0.1:50051"
     Address string
 
-    // EnableTLS toggles TLS. If true, CertFile and KeyFile must be provided.
-    EnableTLS bool
-    CertFile  string
-    KeyFile   string
-
-    // ClientCAFile enables mTLS when provided (PEM-encoded CA cert bundle).
-    ClientCAFile string
-
     // EnableH2C enables HTTP/2 over cleartext (useful behind TLS-terminating proxies).
-    // Mutually exclusive with EnableTLS.
     EnableH2C bool
 
     // EnableReflection registers gRPC reflection service.
@@ -129,9 +115,6 @@ type Server struct {
 func NewServer(cfg ServerConfig) (*Server, error) {
     if cfg.Address == "" {
         cfg.Address = ":50051"
-    }
-    if cfg.EnableTLS && cfg.EnableH2C {
-        return nil, errors.New("EnableTLS and EnableH2C are mutually exclusive")
     }
 
     logger := cfg.Logger
@@ -190,21 +173,6 @@ func NewServer(cfg ServerConfig) (*Server, error) {
         grpc.KeepaliveParams(cfg.KAParams),
     )
 
-    // TLS / Credentials
-    var creds credentials.TransportCredentials
-    if cfg.EnableTLS {
-        tlsConfig, err := buildTLSConfig(cfg.CertFile, cfg.KeyFile, cfg.ClientCAFile)
-        if err != nil {
-            return nil, fmt.Errorf("build TLS config: %w", err)
-        }
-        creds = credentials.NewTLS(tlsConfig)
-        serverOpts = append(serverOpts, grpc.Creds(creds))
-    } else {
-        // For h2c, we still need to allow insecure creds for grpc clients in tests.
-        creds = insecure.NewCredentials()
-        _ = creds // satisfy linter if unused
-    }
-
     grpcSrv := grpc.NewServer(serverOpts...)
 
     var healthSrv *health.Server
@@ -255,7 +223,7 @@ func (s *Server) Run(ctx context.Context) error {
 
     g, gctx := errgroup.WithContext(ctx)
 
-    if s.cfg.EnableH2C && !s.cfg.EnableTLS {
+    if s.cfg.EnableH2C {
         s.logger.Info("starting gRPC server with h2c (cleartext HTTP/2)", slog.String("addr", s.cfg.Address))
         // Build an h2c-capable HTTP server that forwards gRPC traffic to grpcServer
         baseHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -337,39 +305,6 @@ func (s *Server) Stop() {
     }
 }
 
-// buildTLSConfig constructs server-side TLS config with optional mTLS.
-func buildTLSConfig(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
-    if certFile == "" || keyFile == "" {
-        return nil, errors.New("certFile and keyFile are required when EnableTLS is true")
-    }
-
-    cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-    if err != nil {
-        return nil, fmt.Errorf("load key pair: %w", err)
-    }
-
-    tlsConfig := &tls.Config{
-        Certificates: []tls.Certificate{cert},
-        MinVersion:   tls.VersionTLS12,
-        NextProtos:   []string{"h2"},
-    }
-
-    if clientCAFile != "" {
-        caCertPEM, err := os.ReadFile(clientCAFile)
-        if err != nil {
-            return nil, fmt.Errorf("read client CA: %w", err)
-        }
-        certPool := x509.NewCertPool()
-        if ok := certPool.AppendCertsFromPEM(caCertPEM); !ok {
-            return nil, errors.New("failed to append client CA certs")
-        }
-        tlsConfig.ClientCAs = certPool
-        tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
-    }
-
-    return tlsConfig, nil
-}
-
 // Interceptors
 
 func unaryLoggingInterceptor(logger *slog.Logger) grpc.UnaryServerInterceptor {
@@ -395,9 +330,9 @@ func unaryLoggingInterceptor(logger *slog.Logger) grpc.UnaryServerInterceptor {
             attrs = append(attrs, slog.String("request_id", rid))
         }
         if err != nil {
-            logger.Error("grpc_unary", slog.Group("grpc", attrs...))
+            logger.Error("grpc_unary", slog.Attr{Key: "grpc", Value: slog.GroupValue(attrs...)})
         } else {
-            logger.Info("grpc_unary", slog.Group("grpc", attrs...))
+            logger.Info("grpc_unary", slog.Attr{Key: "grpc", Value: slog.GroupValue(attrs...)})
         }
         return resp, err
     }
@@ -421,9 +356,9 @@ func streamLoggingInterceptor(logger *slog.Logger) grpc.StreamServerInterceptor 
             attrs = append(attrs, slog.String("peer", p.Addr.String()))
         }
         if err != nil {
-            logger.Error("grpc_stream", slog.Group("grpc", attrs...))
+            logger.Error("grpc_stream", slog.Attr{Key: "grpc", Value: slog.GroupValue(attrs...)})
         } else {
-            logger.Info("grpc_stream", slog.Group("grpc", attrs...))
+            logger.Info("grpc_stream", slog.Attr{Key: "grpc", Value: slog.GroupValue(attrs...)})
         }
         return err
     }
