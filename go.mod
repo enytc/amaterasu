@@ -1,4 +1,4 @@
-module golang-project
+module amaterasu
 
 go 1.24.0
 
