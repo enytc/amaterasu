@@ -1,7 +1,5 @@
 # Amaterasu
 
-![Amaterasu](./banner.jpg)
-
 > The Microservices ecosystem that powers our civilization
 
 # Dependencies
