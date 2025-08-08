@@ -1,0 +1,19 @@
+{
+  "folders": [
+    {
+      "name": "Root",
+      "path": "."
+    },
+  ],
+  "settings": {
+    "window.zoomLevel": 0,
+    "material-icon-theme.files.associations": {
+      "*.avdl": "assembly"
+    },
+    "material-icon-theme.folders.associations": {
+    },
+    "files.autoSave": "afterDelay",
+    "editor.formatOnPaste": true,
+    "editor.formatOnSave": true
+  }
+}
