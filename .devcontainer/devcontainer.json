@@ -1,6 +1,12 @@
 {
-  "name": "Go 1.24 Development Container",
+  "name": "Amaterasu",
   "image": "mcr.microsoft.com/devcontainers/go:1.24",
+  
+  // Run args
+  "runArgs": [
+    "--name",
+    "${localEnv:USER}_amaterasu_devcontainer"
+  ],
   
   // Features to add to the dev container
   "features": {
@@ -21,16 +27,16 @@
     "vscode": {
       "extensions": [
         "golang.Go",
+        "wayou.vscode-todo-highlight",
+        "mutantdino.resourcemonitor",
+        "editorconfig.editorconfig",
         "ms-vscode.vscode-docker",
-        "ms-vscode.makefile-tools",
         "ms-vscode.vscode-json",
-        "bradlc.vscode-tailwindcss",
-        "esbenp.prettier-vscode",
-        "ms-vscode.test-adapter-converter",
-        "hbenl.vscode-test-explorer",
-        "formulahendry.code-runner",
-        "ms-vscode.vscode-git-graph",
-        "eamodio.gitlens"
+        "ms-vscode.makefile-tools",
+        "foxundermoon.shell-format",
+        "zxh404.vscode-proto3",
+        "streetsidesoftware.avro",
+        "ronnidc.nunjucks",
       ],
       "settings": {
         "go.toolsManagement.checkForUpdates": "local",
@@ -63,22 +69,13 @@
   },
 
   // Use 'forwardPorts' to make a list of ports inside the container available locally
-  "forwardPorts": [8080, 9000],
+  "forwardPorts": [],
   
   // Port attributes
-  "portsAttributes": {
-    "8080": {
-      "label": "Application",
-      "onAutoForward": "notify"
-    },
-    "9000": {
-      "label": "Debug",
-      "onAutoForward": "silent"
-    }
-  },
+  "portsAttributes": {},
 
   // Use 'postCreateCommand' to run commands after the container is created
-  "postCreateCommand": "go mod download && go install -a github.com/golangci/golangci-lint/cmd/golangci-lint@latest && go install -a github.com/go-delve/delve/cmd/dlv@latest",
+  "postCreateCommand": "git config --global --add safe.directory /workspaces/amaterasu & go mod download && go install -a github.com/golangci/golangci-lint/cmd/golangci-lint@latest",
 
   // Comment out to connect as root instead. More info: https://aka.ms/vscode-remote/containers/non-root
   "remoteUser": "vscode",
