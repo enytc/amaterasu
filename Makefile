@@ -16,7 +16,7 @@ help: ## Show this help message
 
 # Development
 code: ## Open Code Editor
-  @code .
+	@code .
 
 setup: ## Install development dependencies
 	@echo "Setting up development environment..."
@@ -61,7 +61,7 @@ vet: ## Run go vet
 
 # Docker
 docker-env: ## Run docker apps
-		  @docker-compose up --abort-on-container-exit --remove-orphans
+	@docker-compose up --abort-on-container-exit --remove-orphans
 
 docker-build: ## Build Docker image
 	@echo "Building Docker image..."
