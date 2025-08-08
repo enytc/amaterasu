@@ -1,4 +1,9 @@
-# Build stage
+#### Build stage ####
+
+# Build arguments
+ARG APP_ENV=production
+
+# Build image
 FROM golang:1.24.0-alpine AS builder
 
 # Install git and ca-certificates (needed to fetch dependencies)
@@ -19,14 +24,26 @@ COPY . .
 # Build the application
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main .
 
-# Final stage
+#### Production stage ####
+
+# Production image
 FROM alpine:latest
 
 # Install ca-certificates
 RUN apk --no-cache add ca-certificates
 
+# Install and configure tini
+ENV TINI_VERSION=v0.19.0
+
+ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
+
+RUN chmod +x /tini
+
 # Create a non-root user
 RUN adduser -D -s /bin/sh appuser
+
+# Application environment
+ENV APP_ENV $APP_ENV
 
 # Set the working directory
 WORKDIR /root/
@@ -40,12 +57,11 @@ RUN chown appuser:appuser main
 # Switch to non-root user
 USER appuser
 
-# Expose port 8080
-EXPOSE 8080
+# Expose port from environment variable
+EXPOSE $PORT
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+# Entrypoint definition
+ENTRYPOINT ["/tini", "--"]
 
 # Command to run the executable
 CMD ["./main"]
