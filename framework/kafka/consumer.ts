@@ -1,12 +1,11 @@
 import config from '@config';
-import { formatServiceName } from '@framework/helpers/format-service-name';
+import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { IConsumer } from "@framework/interfaces/consumer";
 import { Context } from "@framework/interfaces/context";
 
-import { SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
-import fs from 'fs';
+import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logLevel, Producer } from 'kafkajs';
-import path from 'path';
+import path from "path";
 
 export interface IKafkaConsumer {
   setConsumerService: (service: IConsumer) => void;
@@ -97,19 +96,19 @@ export class KafkaConsumer implements IKafkaConsumer {
 
   public async registerSchemas(schemaPaths: string[]) {
     for (const schemaPath of schemaPaths) {
-      const schema = fs.readFileSync(schemaPath, 'utf-8');
-      const schemaName = path.basename(schemaPath, '.avsc');
+      const formattedSchemaPath = formatToServicePath(schemaPath);
+      const schema = await avdlToAVSCAsync(path.join(process.cwd(), formattedSchemaPath, '.avdl'));
 
-      this.context.logger.info(`Registering schema: ${schemaName}...`)
+      this.context.logger.info(`Registering schema: ${schemaPath}...`)
 
       const { id } = await this.schemaRegistry.register({
         type: SchemaType.AVRO,
-        schema: schema,
+        schema: JSON.stringify(schema),
       });
 
-      this.schemaIds.set(schemaName, id);
+      this.schemaIds.set(schemaPath, id);
 
-      this.context.logger.info(`Schema ${schemaName} registered successfully`)
+      this.context.logger.info(`Schema ${schemaPath} registered successfully`)
     }
   }
 
@@ -197,13 +196,24 @@ export class KafkaConsumer implements IKafkaConsumer {
   }
 }
 
+export const createPublisher = async (context: Context): Promise<KafkaConsumer> => {
+  const topics = { topics: [] };
+  const groupId = "";
+
+  const consumer = new KafkaConsumer(context, topics, groupId);
+
+  await consumer.connectPublisher()
+
+  return consumer
+}
+
 export const createConsumer = async (context: Context): Promise<KafkaConsumer> => {
   const serviceName = config.framework.service.name;
-  const servicePath = formatServiceName(serviceName);
+  const servicePath = formatToServicePath(serviceName);
 
   context.logger.info(`Loading consumer: ${serviceName}...`)
 
-  const ConsumerService = await import(servicePath)
+  const ConsumerService = await import(path.join(process.cwd(), servicePath))
   const consumerService = new ConsumerService()
 
   context.logger.info(`Consumer ${consumerService.name} loaded successfully`)

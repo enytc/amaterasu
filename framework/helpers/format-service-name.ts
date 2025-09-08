@@ -1,3 +1,7 @@
-export const formatServiceName = (serviceName: string): string => {
+export const formatToServicePath = (serviceName: string): string => {
   return serviceName.replace(/\./g, '/');
+};
+
+export const formatToServiceName = (serviceName: string): string => {
+  return serviceName.replace(/\//g, '.');
 };
