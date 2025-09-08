@@ -7,8 +7,8 @@ import { SchemaRegistry } from '@kafkajs/confluent-schema-registry';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logLevel } from 'kafkajs';
 
 export interface IKafkaConsumer {
-  connect: () => Promise<void>;
-  disconnect: () => Promise<void>;
+  connectConsumer: () => Promise<void>;
+  disconnectConsumer: () => Promise<void>;
   run: () => Promise<void>;
 }
 
@@ -42,7 +42,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     });
   }
 
-  public async connect() {
+  public async connectConsumer() {
     this.context.logger.info('Connecting to broker...');
 
     await this.consumer.connect();
@@ -50,7 +50,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     this.context.logger.info('Connected successfully');
   }
 
-  public async disconnect() {
+  public async disconnectConsumer() {
     await this.consumer.disconnect();
 
     this.context.logger.info('Broker connection closed');
@@ -146,7 +146,7 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
     context.logger.info('Shutting down Kafka consumer gracefully...');
 
     try {
-      await consumer.disconnect();
+      await consumer.disconnectConsumer();
     } catch (error) {
       context.logger.error({ error }, 'Error while disconnecting from Kafka:');
     }
