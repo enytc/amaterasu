@@ -3,8 +3,10 @@ import { formatServiceName } from '@framework/helpers/format-service-name';
 import { IConsumer } from "@framework/interfaces/consumer";
 import { Context } from "@framework/interfaces/context";
 
-import { SchemaRegistry } from '@kafkajs/confluent-schema-registry';
+import { SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
+import fs from 'fs';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logLevel, Producer } from 'kafkajs';
+import path from 'path';
 
 export interface IKafkaConsumer {
   setConsumerService: (service: IConsumer) => void;
@@ -13,7 +15,8 @@ export interface IKafkaConsumer {
   connectPublisher: () => Promise<void>;
   disconnectPublisher: () => Promise<void>;
   run: () => Promise<void>;
-  publish: (topic: string, message: any, schemaId: number, headers?: Record<string, string>) => Promise<void>;
+  registerSchemas: (schemaPaths: string[]) => Promise<void>;
+  publish: (topic: string, schemaName: string, message: any, headers?: Record<string, string>) => Promise<void>;
 }
 
 export class KafkaConsumer implements IKafkaConsumer {
@@ -25,6 +28,7 @@ export class KafkaConsumer implements IKafkaConsumer {
   private readonly topics: ConsumerSubscribeTopics;
   private readonly groupId: string;
   private readonly schemaRegistry: SchemaRegistry;
+  private readonly schemaIds: Map<string, number> = new Map();
 
   constructor(context: Context, topics: ConsumerSubscribeTopics, groupId: string) {
     this.context = context;
@@ -91,7 +95,31 @@ export class KafkaConsumer implements IKafkaConsumer {
     }
   }
 
-  public async publish(topic: string, message: any, schemaId: number, headers?: Record<string, string>) {
+  public async registerSchemas(schemaPaths: string[]) {
+    for (const schemaPath of schemaPaths) {
+      const schema = fs.readFileSync(schemaPath, 'utf-8');
+      const schemaName = path.basename(schemaPath, '.avsc');
+
+      this.context.logger.info(`Registering schema: ${schemaName}...`)
+
+      const { id } = await this.schemaRegistry.register({
+        type: SchemaType.AVRO,
+        schema: schema,
+      });
+
+      this.schemaIds.set(schemaName, id);
+
+      this.context.logger.info(`Schema ${schemaName} registered successfully`)
+    }
+  }
+
+  public async publish(topic: string, schemaName: string, message: any, headers?: Record<string, string>) {
+    const schemaId = this.schemaIds.get(schemaName);
+
+    if (!schemaId) {
+      throw new Error(`Schema ${schemaName} not registered`);
+    }
+
     const encodedMessage = await this.schemaRegistry.encode(schemaId, message);
 
     await this.producer.send({
@@ -186,6 +214,8 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
   const consumer = new KafkaConsumer(context, topics, groupId);
 
   consumer.setConsumerService(consumerService)
+
+  await consumer.registerSchemas(consumerService.useSchemas)
 
   const gracefulShutdown = async () => {
     context.logger.info('Shutting down Kafka consumer gracefully...');

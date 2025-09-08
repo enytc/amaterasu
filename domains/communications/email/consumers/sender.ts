@@ -11,7 +11,7 @@ export default class EmailConsumer implements IConsumer {
     this.topic = "communications-email";
     this.requireDatabase = false;
     this.requirePubSub = false;
-    this.useSchemas = [];
+    this.useSchemas = ["domains.communications.email.schemas.sender"];
   }
 
   public async processMessage(context: Context, payload: ConsumerPayload) {

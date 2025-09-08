@@ -1,0 +1,9 @@
+@namespace("com.enytc.amaterasu.communications.email.v1")
+protocol EmailSender {
+  record Message {
+    string to;
+    string subject;
+    string variables;
+    string template;
+  }
+}

@@ -36,7 +36,9 @@
   "settings": {
     "window.zoomLevel": 0,
     "vsicons.associations.files": [],
-    "vsicons.associations.folders": [],
+    "vsicons.associations.folders": [
+      { "icon": "kubernetes", "extensions": [".deployments"], "format": "svg" },
+    ],
     "files.autoSave": "afterDelay",
     "editor.formatOnPaste": true,
     "editor.formatOnSave": true,
