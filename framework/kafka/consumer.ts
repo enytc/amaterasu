@@ -4,56 +4,100 @@ import { IConsumer } from "@framework/interfaces/consumer";
 import { Context } from "@framework/interfaces/context";
 
 import { SchemaRegistry } from '@kafkajs/confluent-schema-registry';
-import { Consumer, ConsumerSubscribeTopics, Kafka, logLevel } from 'kafkajs';
+import { Consumer, ConsumerSubscribeTopics, Kafka, logLevel, Producer } from 'kafkajs';
 
 export interface IKafkaConsumer {
+  setConsumerService: (service: IConsumer) => void;
   connectConsumer: () => Promise<void>;
   disconnectConsumer: () => Promise<void>;
+  connectPublisher: () => Promise<void>;
+  disconnectPublisher: () => Promise<void>;
   run: () => Promise<void>;
+  publish: (topic: string, message: any, schemaId: number, headers?: Record<string, string>) => Promise<void>;
 }
 
 export class KafkaConsumer implements IKafkaConsumer {
   private readonly context: Context;
   private readonly kafka: Kafka;
-  private readonly consumer: Consumer;
-  private readonly consumerService: IConsumer;
+  private consumer!: Consumer;
+  private producer!: Producer;
+  private consumerService!: IConsumer;
   private readonly topics: ConsumerSubscribeTopics;
+  private readonly groupId: string;
   private readonly schemaRegistry: SchemaRegistry;
 
-  constructor(context: Context, consumerService: IConsumer, topics: ConsumerSubscribeTopics, groupId: string, brokers: string[]) {
+  constructor(context: Context, topics: ConsumerSubscribeTopics, groupId: string) {
     this.context = context;
     this.topics = topics;
+    this.groupId = groupId;
     this.schemaRegistry = new SchemaRegistry({ host: config.framework.kafka.schemaRegistryUrl });
 
     this.kafka = new Kafka({
-      brokers,
+      brokers: [config.framework.kafka.url],
       logLevel: logLevel.ERROR,
       requestTimeout: config.framework.kafka.requestTimeout,
       connectionTimeout: config.framework.kafka.connectionTimeout,
       enforceRequestTimeout: config.framework.kafka.enforceRequestTimeout,
     });
+  }
 
-    this.consumerService = consumerService;
+  public setConsumerService(service: IConsumer) {
+    this.consumerService = service;
+  };
+
+  public async connectConsumer() {
+    this.context.logger.info('Consumer connecting to broker...');
 
     this.consumer = this.kafka.consumer({
-      groupId,
+      groupId: this.groupId,
       allowAutoTopicCreation: config.environment.isDev ? true : false,
       maxInFlightRequests: 1,
     });
-  }
-
-  public async connectConsumer() {
-    this.context.logger.info('Connecting to broker...');
 
     await this.consumer.connect();
 
-    this.context.logger.info('Connected successfully');
+    this.context.logger.info('Consumer connected successfully');
   }
 
   public async disconnectConsumer() {
-    await this.consumer.disconnect();
+    if (this.consumer) {
+      await this.consumer.disconnect();
 
-    this.context.logger.info('Broker connection closed');
+      this.context.logger.info('Consumer broker connection closed');
+    }
+  }
+
+  public async connectPublisher() {
+    this.context.logger.info('Publisher connecting to broker...');
+
+    this.producer = this.kafka.producer({
+      idempotent: true,
+      maxInFlightRequests: 1,
+      retry: {
+        retries: 5,
+      },
+    });
+
+    await this.producer.connect();
+
+    this.context.logger.info('Publisher connected successfully');
+  }
+
+  public async disconnectPublisher() {
+    if (this.producer) {
+      await this.producer.disconnect();
+
+      this.context.logger.info('Publisher broker connection closed');
+    }
+  }
+
+  public async publish(topic: string, message: any, schemaId: number, headers?: Record<string, string>) {
+    const encodedMessage = await this.schemaRegistry.encode(schemaId, message);
+
+    await this.producer.send({
+      topic,
+      messages: [{ value: encodedMessage, headers }],
+    });
   }
 
   public async run() {
@@ -138,15 +182,17 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
 
   const topics = { topics: [consumerService.topic] };
   const groupId = `${consumerService.topic}-group`;
-  const brokers = [config.framework.kafka.url];
 
-  const consumer = new KafkaConsumer(context, consumerService, topics, groupId, brokers);
+  const consumer = new KafkaConsumer(context, topics, groupId);
+
+  consumer.setConsumerService(consumerService)
 
   const gracefulShutdown = async () => {
     context.logger.info('Shutting down Kafka consumer gracefully...');
 
     try {
       await consumer.disconnectConsumer();
+      await consumer.disconnectPublisher();
     } catch (error) {
       context.logger.error({ error }, 'Error while disconnecting from Kafka:');
     }
