@@ -1,0 +1,44 @@
+{
+  "name": "amaterasu",
+  "version": "1.0.0",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build": "email build",
+    "dev": "email dev",
+    "export": "email export",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx}": "oxlint",
+    "*.{js,jsx,ts,tsx,json,css,md}": "prettier --write"
+  },
+  "dependencies": {
+    "@kafkajs/confluent-schema-registry": "3.9.0",
+    "@react-email/components": "0.5.1",
+    "envalid": "8.1.0",
+    "i18n": "0.15.1",
+    "kafkajs": "2.2.4",
+    "node-redis": "0.1.7",
+    "pino": "9.9.0",
+    "pino-pretty": "13.1.1",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "resend": "6.0.1",
+    "twilio": "5.8.0",
+    "undici": "7.15.0",
+    "uuid": "11.1.0"
+  },
+  "devDependencies": {
+    "@react-email/preview-server": "4.2.8",
+    "@types/react": "19.0.1",
+    "@types/react-dom": "19.0.1",
+    "lint-staged": "16.1.5",
+    "oxlint": "1.12.0",
+    "prettier": "3.6.2",
+    "husky": "9.1.7",
+    "react-email": "4.2.8"
+  }
+}

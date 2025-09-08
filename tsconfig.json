@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "composite": false,
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "strictNullChecks": true,
+    "esModuleInterop": true,
+    "baseUrl": "./",
+    "paths": {
+      "@*": [
+        "./*"
+      ],
+      "@config": [
+        "./config/configuration.ts"
+      ],
+      "@gateways": [
+        "./gateways/*"
+      ],
+      "@domains": [
+        "./domains/*"
+      ],
+      "@shared": [
+        "./shared/*"
+      ],
+      "@emails": [
+        "./emails/*"
+      ],
+      "@framework": [
+        "./framework/*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    ".react-email"
+  ]
+}

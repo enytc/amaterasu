@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dragonfly-config
+  namespace: inari
+data:
+  dragonfly.conf: |
+    # Dragonfly configuration for development
+    port 6379
+    bind 0.0.0.0
+    maxmemory 1gb
+    maxmemory_policy allkeys-lru
+    logfile ""
+    loglevel info
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dragonfly
+  namespace: inari
+spec:
+  selector:
+    app: dragonfly
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+    - name: admin
+      port: 9999
+      targetPort: 9999
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dragonfly
+  namespace: inari
+  labels:
+    app: dragonfly
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dragonfly
+  template:
+    metadata:
+      labels:
+        app: dragonfly
+    spec:
+      containers:
+        - name: dragonfly
+          image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.17.1
+          ports:
+            - containerPort: 6379
+              name: redis
+            - containerPort: 9999
+              name: admin
+          args:
+            - --logtostderr
+            - --port=6379
+            - --bind=0.0.0.0
+            - --maxmemory=1gb
+            - --cache_mode=true
+            - --admin_bind=0.0.0.0
+            - --admin_port=9999
+          env:
+            - name: DFLY_cluster_mode
+              value: 'emulated'
+          resources:
+            requests:
+              memory: '512Mi'
+              cpu: '250m'
+            limits:
+              memory: '1.5Gi'
+              cpu: '1000m'
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 30
+            periodSeconds: 10

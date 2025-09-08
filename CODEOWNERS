@@ -1,0 +1,14 @@
+# These owners will be the default owners for everything in
+# the repo. Unless a later match takes precedence,
+# @enytc/backend-team will be requested for review when someone opens a pull request.
+*       @enytc/backend-team
+
+# @enytc/frontend-team owns any files in the /emails
+# directory at the root of the repository and any of its
+# subdirectories.
+/emails @enytc/frontend-team
+
+# @chrisenytc owns any files in the /framework
+# directory at the root of the repository and any of its
+# subdirectories.
+/framework @chrisenytc

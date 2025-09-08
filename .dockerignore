@@ -1,0 +1,16 @@
+# Ignore everything
+*
+
+# But not these directories
+!config/
+!gateways/
+!domains/
+!shared/
+!emails/
+!framework/
+
+# But not these files...
+!package.json
+!bun.lock
+!index.ts
+!tsconfig.json
