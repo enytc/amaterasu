@@ -31,8 +31,6 @@ load('ext://uibutton', 'cmd_button', 'text_input', 'bool_input', 'location')
 #
 ####
 
-k8s_namespace('amaterasu')
-
 load('ext://configmap', 'configmap_create')
 configmap_create('amaterasu', from_env_file='.env.development')
 

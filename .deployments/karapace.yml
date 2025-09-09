@@ -35,9 +35,9 @@ spec:
             - containerPort: 8088
           env:
             - name: KARAPACE_ADVERTISED_HOSTNAME
-              value: 'karapace.amaterasu.svc.cluster.local'
+              value: 'karapace.default.svc.cluster.local'
             - name: KARAPACE_BOOTSTRAP_URI
-              value: 'redpanda.amaterasu.svc.cluster.local:9092'
+              value: 'redpanda.default.svc.cluster.local:9092'
             - name: KARAPACE_PORT
               value: '8088'
             - name: KARAPACE_HOST
