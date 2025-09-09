@@ -35,16 +35,11 @@
   ],
   "settings": {
     "window.zoomLevel": 0,
-    "vsicons.associations.files": [],
-    "vsicons.associations.folders": [
-      { "icon": "kubernetes", "extensions": [".deployments"], "format": "svg" },
-    ],
     "files.autoSave": "afterDelay",
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
     "editor.formatOnPaste": true,
     "editor.formatOnSave": true,
-    "editor.rulers": [
-      188
-    ],
+    "editor.rulers": [188],
     "editor.wordWrap": "wordWrapColumn",
     "editor.wordWrapColumn": 188,
     "editor.guides.indentation": true,
@@ -60,8 +55,28 @@
         "source.fixAll": "always",
       },
       "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
     },
-    "[Makefile]": {
+    "[shellscript]": {
+      "editor.defaultFormatter": "foxundermoon.shell-format",
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "[dockerfile]": {
+      "editor.defaultFormatter": "foxundermoon.shell-format",
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "[ignore]": {
+      "editor.defaultFormatter": "foxundermoon.shell-format",
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "shellformat.path": "/usr/bin/shfmt",
+    "[makefile]": {
       "editor.insertSpaces": false,
       "editor.detectIndentation": false,
       "editor.tabSize": 4,

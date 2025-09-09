@@ -139,6 +139,9 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
+# Locales
+.locales
+
 # Keys
 *.p8
 *.pem

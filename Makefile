@@ -21,25 +21,25 @@ setup: ## Setup development environment
 
 deps: ## Download dependencies
 	@echo "Downloading dependencies..."
-	bun install
+	npm install
 
 clean-deps: ## Clean dependencies
-	@rm -rf node_modules && rm -rf bun.lock
+	@rm -rf node_modules && rm -rf package-lock.json
 
 # Build and Run
 build: ## Build the application
 	@echo "Building $(APP_NAME)..."
-	bun build
+	npm run build && npm run build:tsc
 	@echo "✅ Build complete: bin/$(APP_NAME)"
 
 lint: ## Lint files
-	@bun lint
+	@npm run lint
 
 fmt: ## Format files
-	@bun format
+	@npm run format
 
 export: ## Export emails
-	@bun export
+	@npm run export
 
 env: ## Run development environment
 	@tilt up

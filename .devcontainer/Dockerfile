@@ -1,25 +1,28 @@
-# Use the official Bun image
-# See all versions at https://hub.docker.com/r/oven/bun/tags
-FROM oven/bun:1.2.20-debian
+ARG NODE_ENV=development
 
-ENV NODE_ENV=development
+# Development image
+FROM node:22.19.0-bookworm-slim
 
 WORKDIR /usr/src/app
 
 RUN apt-get update && apt-get upgrade -y
 
-RUN apt-get install -y --no-install-recommends tzdata tini
+RUN apt-get install -y --no-install-recommends tzdata tini coreutils
 
-COPY package.json .
+COPY package*.json /usr/src/app/
 
-COPY bun.lock .
-
-RUN bun install
+RUN npm install
 
 COPY . .
 
-# Entrypoint definition
-ENTRYPOINT ["/sbin/tini", "--"]
+RUN mkdir locales
 
-# Command to run the executable
-CMD ["bun", "run", "--hot", "index.ts"]
+RUN ./framework/scripts/aggregate-locales.sh
+
+USER root
+
+ENV NODE_ENV $NODE_ENV
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+CMD ["npx", "nodemon", "--watch", "**/*.ts", "--exec", "ts-node", "-r", "tsconfig-paths/register", "index.ts"]

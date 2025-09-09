@@ -30,7 +30,7 @@ const env = cleanEnv(process.env, {
   SERVICE_TYPE: str({
     choices: ['graphql', 'rest', 'consumer', 'cronjob'],
   }),
-  SERVICE_NAME: str()
+  SERVICE_NAME: str(),
 });
 
 // Type definitions
@@ -157,7 +157,7 @@ const configurations: IConfiguration = {
   framework: {
     service: {
       type: env.SERVICE_TYPE,
-      name: env.SERVICE_NAME
+      name: env.SERVICE_NAME,
     },
     kafka: {
       url: env.KAFKA_URL,
@@ -176,7 +176,7 @@ const configurations: IConfiguration = {
       webhooks: `${env.REDIS_URL}/0`,
       subscriptions: `${env.REDIS_URL}/1`,
       audit: `${env.REDIS_URL}/2`,
-      cache: `${env.REDIS_URL}/3`
+      cache: `${env.REDIS_URL}/3`,
     },
   },
 };

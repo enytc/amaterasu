@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redpanda-console-config
+data:
+  config.yaml: |
+    kafka:
+      brokers:
+        - redpanda.default.svc.cluster.local:9092
+      schemaRegistry:
+        enabled: true
+        urls:
+          - http://karapace.default.svc.cluster.local:8088
+    connect:
+      enabled: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda-console
+spec:
+  selector:
+    app: redpanda-console
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redpanda-console
+  labels:
+    app: redpanda-console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redpanda-console
+  template:
+    metadata:
+      labels:
+        app: redpanda-console
+    spec:
+      containers:
+        - name: redpanda-console
+          image: docker.redpanda.com/redpandadata/console:v2.4.0
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: redpanda-console-config
+              mountPath: /etc/redpanda/configs
+          env:
+            - name: CONFIG_FILEPATH
+              value: /etc/redpanda/configs/config.yaml
+      volumes:
+        - name: redpanda-console-config
+          configMap:
+            name: redpanda-console-config

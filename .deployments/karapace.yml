@@ -2,7 +2,6 @@ apiVersion: v1
 kind: Service
 metadata:
   name: karapace
-  namespace: inari
   labels:
     app: karapace
 spec:
@@ -18,7 +17,6 @@ metadata:
   labels:
     app: karapace
   name: karapace
-  namespace: inari
 spec:
   selector:
     matchLabels:
@@ -29,7 +27,7 @@ spec:
         app: karapace
     spec:
       containers:
-        - name: minari-karapace
+        - name: mamaterasu-karapace
           image: 'ghcr.io/aiven/karapace:3.6.2'
           command: ['/opt/karapace/start.sh']
           args: ['registry']
@@ -37,9 +35,9 @@ spec:
             - containerPort: 8088
           env:
             - name: KARAPACE_ADVERTISED_HOSTNAME
-              value: 'karapace.inari.svc.cluster.local'
+              value: 'karapace.amaterasu.svc.cluster.local'
             - name: KARAPACE_BOOTSTRAP_URI
-              value: 'redpanda.inari.svc.cluster.local:9092'
+              value: 'redpanda.amaterasu.svc.cluster.local:9092'
             - name: KARAPACE_PORT
               value: '8088'
             - name: KARAPACE_HOST

@@ -11,6 +11,6 @@
 
 # But not these files...
 !package.json
-!bun.lock
+!package-lock.json
 !index.ts
 !tsconfig.json

@@ -4,7 +4,6 @@ metadata:
   labels:
     app: communications-email-csm
   name: communications-email-csm
-  namespace: amaterasu
 spec:
   selector:
     matchLabels:

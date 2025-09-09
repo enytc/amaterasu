@@ -1,61 +1,54 @@
-# Use the official Bun image
-# See all versions at https://hub.docker.com/r/oven/bun/tags
-FROM oven/bun:1.2.20-debian AS base
+#### Build image ####
 
-ENV NODE_ENV=production
+ARG NODE_ENV=production
+
+FROM node:22.19.0-bookworm-slim AS build
 
 WORKDIR /usr/src/app
 
-RUN apt-get update && apt-get upgrade -y
+COPY package*.json /usr/src/app/
 
-RUN apt-get install -y --no-install-recommends tzdata tini
+ENV NODE_ENV $NODE_ENV
 
-# Install dependencies into temp directory
-# This will cache them and speed up future builds
-FROM base AS install
-
-RUN mkdir -p /temp/dev
-
-COPY package.json bun.lock /temp/dev/
-
-RUN cd /temp/dev && bun install --frozen-lockfile
-
-# Install with --production (exclude devDependencies)
-RUN mkdir -p /temp/prod
-
-COPY package.json bun.lock /temp/prod/
-
-RUN cd /temp/prod && bun install --frozen-lockfile --production
-
-# Copy node_modules from temp directory
-# Then copy all (non-ignored) project files into the image
-FROM base AS prerelease
-
-COPY --from=install /temp/dev/node_modules node_modules
+RUN npm ci
 
 COPY . .
 
-# Build
-ENV NODE_ENV=production
+RUN tsc .
 
-# Copy production dependencies and source code into final image
-FROM base AS release
+RUN mkdir locales
+
+RUN ./framework/scripts/aggregate-locales.sh
+
+#### Production image ####
+
+# Production base image
+FROM node:22.19.0-bookworm-slim
+
+# Home dir
+WORKDIR /usr/src/app
+
+# Update system
+RUN apt-get update && apt-get upgrade -y
 
 # Install system dependencies
-RUN apk --no-cache add ca-certificates tzdata tini coreutils
+RUN apt-get install -y --no-install-recommends tzdata tini coreutils
 
-COPY --from=install /temp/prod/node_modules node_modules
+# Run as node user
+USER node
 
-COPY --from=prerelease /usr/src/app/index.ts .
+# Node environment
+ENV NODE_ENV $NODE_ENV
 
-COPY --from=prerelease /usr/src/app/package.json .
+# Copy dependencies
+COPY --chown=node:node --from=build /usr/src/app/node_modules /usr/src/app/node_modules
 
-# Run the app
+# Copy codebase
+COPY --chown=node:node --from=build /usr/src/app/dist /usr/src/app/dist
 
-USER bun
+# Copy locales
+COPY --chown=node:node --from=build /usr/src/app/locales /usr/src/app/locales
 
-# Entrypoint definition
-ENTRYPOINT ["/sbin/tini", "--"]
+ENTRYPOINT ["/usr/bin/tini", "--"]
 
-# Command to run the executable
-CMD ["bun", "run", "index.ts"]
+CMD ["node", "dist/index.js"]

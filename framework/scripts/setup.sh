@@ -24,7 +24,6 @@ if ! test -f public_key_development.pem; then
   openssl ec -in private_key_development.pem -pubout -out public_key_development.pem
 fi
 
-
 echo "Creating namespace..."
 
 kubectl create namespace amaterasu

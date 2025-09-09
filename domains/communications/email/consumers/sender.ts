@@ -1,5 +1,5 @@
-import { Context } from "@framework/interfaces/context";
-import { ConsumerPayload, IConsumer } from "@framework/interfaces/consumer";
+import { ConsumerPayload, IConsumer } from '@framework/interfaces/consumer';
+import { Context } from '@framework/interfaces/context';
 
 export default class EmailConsumer implements IConsumer {
   public readonly topic: string;
@@ -8,14 +8,30 @@ export default class EmailConsumer implements IConsumer {
   public readonly useSchemas: string[];
 
   constructor() {
-    this.topic = "communications-email";
+    this.topic = 'communications-email';
     this.requireDatabase = false;
     this.requirePubSub = false;
-    this.useSchemas = ["domains.communications.email.schemas.sender"];
+    this.useSchemas = ['domains.communications.email.schemas.sender'];
   }
 
   public async processMessage(context: Context, payload: ConsumerPayload) {
     // Do nothing
-    context.logger.info({ message: payload.message }, 'Message: %s');
-  };
+    context.logger.info({ payload }, `Payload:`);
+
+    return {
+      topic: this.topic,
+      schema: this.useSchemas[0],
+      payload: {
+        to: 'test@enytc.com',
+        subject: 'Email test',
+        variables: {
+          test: 'Test variable',
+          template: 'HTML template',
+        },
+      },
+      metadata: {
+        currentUserId: '123',
+      },
+    };
+  }
 }
