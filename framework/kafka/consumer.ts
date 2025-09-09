@@ -244,6 +244,8 @@ export class KafkaConsumer implements IKafkaConsumer {
         }
       },
     });
+
+    context.logger.info('Consumer started');
   }
 }
 
@@ -282,7 +284,7 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
 
   context.logger.info('Registering schemas...');
 
-  //await consumer.registerSchemas(consumerService.useSchemas);
+  await consumer.registerSchemas(consumerService.useSchemas);
 
   context.logger.info('Schemas registered');
 
