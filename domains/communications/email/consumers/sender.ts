@@ -1,3 +1,4 @@
+// Application imports
 import { ConsumerPayload, IConsumer } from '@framework/interfaces/consumer';
 import { Context } from '@framework/interfaces/context';
 
@@ -18,20 +19,6 @@ export default class EmailConsumer implements IConsumer {
     // Do nothing
     context.logger.info({ payload }, `Payload:`);
 
-    return {
-      topic: this.topic,
-      schema: this.useSchemas[0],
-      payload: {
-        to: 'test@enytc.com',
-        subject: 'Email test',
-        variables: JSON.stringify({
-          test: 'Test variable',
-        }),
-        template: 'HTML template',
-      },
-      metadata: {
-        currentUserId: '123',
-      },
-    };
+    return {};
   }
 }

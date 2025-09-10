@@ -1,10 +1,13 @@
+// Application imports
 import config from '@config';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
-import { IConsumer } from '@framework/interfaces/consumer';
+import { ConsumerPublish, IConsumer } from '@framework/interfaces/consumer';
 import { Context } from '@framework/interfaces/context';
 
 import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logCreator, LogEntry, logLevel, Producer } from 'kafkajs';
+
+// Module imports
 import path from 'path';
 
 export interface IKafkaConsumer {
@@ -14,8 +17,8 @@ export interface IKafkaConsumer {
   connectPublisher: () => Promise<void>;
   disconnectPublisher: () => Promise<void>;
   run: () => Promise<void>;
-  registerSchemas: (schemaPaths: string[]) => Promise<void>;
-  publish: (topic: string, schemaName: string, message: any, headers?: Record<string, string>) => Promise<void>;
+  registerSchemas: (schemaPaths: Array<string>) => Promise<void>;
+  publish: (args: ConsumerPublish) => Promise<void>;
 }
 
 export class KafkaConsumer implements IKafkaConsumer {
@@ -26,13 +29,14 @@ export class KafkaConsumer implements IKafkaConsumer {
   private consumerService!: IConsumer;
   private readonly topics: ConsumerSubscribeTopics;
   private readonly groupId: string;
+  private readonly schemaIds: Map<string, number>;
   private readonly schemaRegistry: SchemaRegistry;
-  private readonly schemaIds: Map<string, number> = new Map();
 
   constructor(context: Context, topics: ConsumerSubscribeTopics, groupId: string) {
     this.context = context;
     this.topics = topics;
     this.groupId = groupId;
+    this.schemaIds = new Map();
     this.schemaRegistry = new SchemaRegistry({ host: config.framework.kafka.schemaRegistryUrl });
 
     // Pino Adapter
@@ -128,7 +132,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     }
   }
 
-  public async registerSchemas(schemaPaths: string[]) {
+  public async registerSchemas(schemaPaths: Array<string>) {
     for (const schemaPath of schemaPaths) {
       const formattedSchemaPath = formatToServicePath(schemaPath);
       const fullPath = path.join(process.cwd(), formattedSchemaPath + '.avdl');
@@ -143,22 +147,22 @@ export class KafkaConsumer implements IKafkaConsumer {
 
       this.schemaIds.set(schemaPath, id);
 
-      this.context.logger.info(`Schema ${fullPath} registered successfully`);
+      this.context.logger.info(`Schema ${fullPath} with id ${id} registered successfully`);
     }
   }
 
-  public async publish(topic: string, schemaName: string, message: any, headers?: Record<string, string>) {
-    const schemaId = this.schemaIds.get(schemaName);
+  public async publish(args: ConsumerPublish) {
+    const schemaId = this.schemaIds.get(args.schemaName);
 
     if (!schemaId) {
-      throw new Error(`Schema ${schemaName} not registered`);
+      throw new Error(`Schema ${args.schemaName} not registered`);
     }
 
-    const encodedMessage = await this.schemaRegistry.encode(schemaId, message);
+    const encodedMessage = await this.schemaRegistry.encode(schemaId, args.payload);
 
     await this.producer.send({
-      topic,
-      messages: [{ value: encodedMessage, headers }],
+      topic: args.topic,
+      messages: [{ value: encodedMessage, headers: args.metadata }],
     });
   }
 
@@ -180,11 +184,17 @@ export class KafkaConsumer implements IKafkaConsumer {
 
     await this.consumer.run({
       eachMessage: async (payload) => {
-        context.logger.debug({ payload }, 'Received message:');
+        context.logger = context.logger.child({
+          consumer_name: instance.consumerService.constructor.name,
+          consumer_topic: payload.topic,
+          consumer_partition: payload.partition,
+        });
+
+        context.logger.info('New message received');
 
         try {
           if (!payload.message.value) {
-            context.logger.error('Message value is null!');
+            context.logger.error('Message value is null');
 
             return;
           }
@@ -208,8 +218,6 @@ export class KafkaConsumer implements IKafkaConsumer {
             }
           }
 
-          context.logger.debug({ metadata }, 'Received metadata:');
-
           const decodedMessage = {
             ...payload,
             message: {
@@ -218,14 +226,24 @@ export class KafkaConsumer implements IKafkaConsumer {
             },
           };
 
-          context.logger.debug('Received message value:');
+          context.logger.debug({ payload: decodedMessage.message.value }, 'Received message value');
+          context.logger.debug({ metadata }, 'Received metadata');
 
-          const response = await instance.consumerService.processMessage(context, { ...decodedMessage, metadata: metadata });
+          const response = await instance.consumerService.processMessage(
+            context,
+            { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
+            instance,
+          );
 
           if (response.topic && response.schema && response.payload) {
             context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schema}`);
 
-            await instance.publish(response.topic, response.schema, response.payload, response.metadata);
+            await instance.publish({
+              topic: response.topic,
+              schemaName: response.schema,
+              payload: response.payload,
+              metadata: response.metadata,
+            });
 
             context.logger.info(`Message to topic ${response.topic} with schema ${response.schema} sent successfully`);
           } else {
@@ -242,7 +260,7 @@ export class KafkaConsumer implements IKafkaConsumer {
 
           context.logger.info('Message processed successfully');
         } catch (error) {
-          context.logger.error({ error }, 'Error processing message:');
+          context.logger.error(error, 'Error processing message');
         }
       },
     });
@@ -297,7 +315,7 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
       await consumer.disconnectConsumer();
       await consumer.disconnectPublisher();
     } catch (error) {
-      context.logger.error({ error }, 'Error while disconnecting from Kafka');
+      context.logger.error(error, 'Error while disconnecting from Kafka');
     }
 
     process.exit(0);

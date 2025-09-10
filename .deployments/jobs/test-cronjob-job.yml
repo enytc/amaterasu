@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: test-cronjob-job
+  name: test-cronjob-job
+spec:
+  selector:
+    matchLabels:
+      app: test-cronjob-job
+  template:
+    metadata:
+      labels:
+        app: test-cronjob-job
+    spec:
+      containers:
+        - name: amaterasu-test-cronjob-job
+          image: 'amaterasu-image'
+          env:
+            - name: SERVICE_TYPE
+              value: 'cronjob'
+            - name: SERVICE_NAME
+              value: 'domains.account.user.jobs.test-cronjob'
+          envFrom:
+            - configMapRef:
+                name: amaterasu
+      terminationGracePeriodSeconds: 30

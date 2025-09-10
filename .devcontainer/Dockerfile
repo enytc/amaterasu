@@ -25,4 +25,4 @@ ENV NODE_ENV $NODE_ENV
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-CMD ["npx", "nodemon", "--watch", "**/*.ts", "--exec", "ts-node", "-r", "tsconfig-paths/register", "index.ts"]
+CMD ["npx", "nodemon", "--watch", "**/*.ts", "--exec", "ts-node", "-r", "tsconfig-paths/register", "index.ts", "|", "npx", "pino-pretty"]

@@ -1,15 +1,35 @@
+// Application imports
 import config from '@config';
-
+import { createCronJobRunner } from '@framework/cronjob/runner';
+import { Context } from '@framework/interfaces/context';
 import { createConsumer } from '@framework/kafka/consumer';
 
+// Module imports
 import * as pino from 'pino';
 
 const logger = pino.default({ name: 'amaterasu', level: config.logger.level });
 
+const cronjobInitializer = async (context: Context) => {
+  const runner = await createCronJobRunner(context);
+
+  runner.startAll();
+};
+
+const consumerInitializer = async (context: Context) => {
+  const consumer = await createConsumer(context);
+
+  await consumer.connectConsumer();
+
+  await consumer.run();
+};
+
 const main = async () => {
+  const serviceType = config.framework.service.type;
+  const serviceName = config.framework.service.name;
+
   const applicationLogger = logger.child({
-    service_type: config.framework.service.type,
-    service_name: config.framework.service.name,
+    service_type: serviceType,
+    service_name: serviceName,
   });
 
   const context = {
@@ -17,11 +37,18 @@ const main = async () => {
     logger: applicationLogger,
   };
 
-  const consumer = await createConsumer(context);
+  switch (serviceType) {
+    case 'cronjob':
+      await cronjobInitializer(context);
+      break;
 
-  await consumer.connectConsumer();
+    case 'consumer':
+      await consumerInitializer(context);
+      break;
 
-  await consumer.run();
+    default:
+      throw new Error(`Invalid service type: ${serviceType}`);
+  }
 };
 
 main().catch(logger.error);
