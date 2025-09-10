@@ -47,13 +47,10 @@ k8s_yaml('.deployments/dragonfly.yml')
 k8s_resource('dragonfly', port_forwards=6379, labels=['dependencies'])
 
 k8s_yaml('.deployments/redpanda.yml')
-k8s_resource('redpanda', port_forwards=9092, labels=['dependencies'])
-
-k8s_yaml('.deployments/karapace.yml')
-k8s_resource('karapace', port_forwards=8088, labels=['dependencies'], resource_deps=['redpanda'])
+k8s_resource('redpanda', port_forwards=[19092, 8081], labels=['dependencies'])
 
 k8s_yaml('.deployments/redpanda-console.yml')
-k8s_resource('redpanda-console', port_forwards=8080, labels=['dependencies'], resource_deps=['redpanda', 'karapace'])
+k8s_resource('redpanda-console', port_forwards=8080, labels=['dependencies'], resource_deps=['redpanda'])
 
 k8s_yaml('.deployments/consumers/communications-email-csm.yml')
-k8s_resource('communications-email-csm', labels=['consumers'], resource_deps=["dragonfly", "redpanda", "karapace"])
+k8s_resource('communications-email-csm', labels=['consumers'], resource_deps=["dragonfly", "redpanda"])

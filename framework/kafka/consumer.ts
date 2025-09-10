@@ -68,6 +68,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     };
 
     this.kafka = new Kafka({
+      clientId: config.framework.service.name,
       brokers: [config.framework.kafka.url],
       logLevel: logLevel.ERROR,
       logCreator: PinoLogCreator,
@@ -130,9 +131,10 @@ export class KafkaConsumer implements IKafkaConsumer {
   public async registerSchemas(schemaPaths: string[]) {
     for (const schemaPath of schemaPaths) {
       const formattedSchemaPath = formatToServicePath(schemaPath);
-      const schema = await avdlToAVSCAsync(path.join(process.cwd(), formattedSchemaPath, '.avdl'));
+      const fullPath = path.join(process.cwd(), formattedSchemaPath + '.avdl');
+      const schema = await avdlToAVSCAsync(fullPath);
 
-      this.context.logger.info(`Registering schema: ${schemaPath}...`);
+      this.context.logger.info(`Registering schema: ${fullPath}...`);
 
       const { id } = await this.schemaRegistry.register({
         type: SchemaType.AVRO,
@@ -141,7 +143,7 @@ export class KafkaConsumer implements IKafkaConsumer {
 
       this.schemaIds.set(schemaPath, id);
 
-      this.context.logger.info(`Schema ${schemaPath} registered successfully`);
+      this.context.logger.info(`Schema ${fullPath} registered successfully`);
     }
   }
 
@@ -245,7 +247,7 @@ export class KafkaConsumer implements IKafkaConsumer {
       },
     });
 
-    context.logger.info('Consumer started');
+    context.logger.info(`Waiting for messages at topic ${topic}...`);
   }
 }
 

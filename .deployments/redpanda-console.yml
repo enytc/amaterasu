@@ -10,7 +10,7 @@ data:
       schemaRegistry:
         enabled: true
         urls:
-          - http://karapace.default.svc.cluster.local:8088
+          - http://redpanda.default.svc.cluster.local:8081
     connect:
       enabled: false
 ---

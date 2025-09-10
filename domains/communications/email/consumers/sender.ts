@@ -24,10 +24,10 @@ export default class EmailConsumer implements IConsumer {
       payload: {
         to: 'test@enytc.com',
         subject: 'Email test',
-        variables: {
+        variables: JSON.stringify({
           test: 'Test variable',
-          template: 'HTML template',
-        },
+        }),
+        template: 'HTML template',
       },
       metadata: {
         currentUserId: '123',

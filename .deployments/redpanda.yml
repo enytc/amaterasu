@@ -6,9 +6,15 @@ spec:
   selector:
     app: redpanda
   ports:
-    - name: kafka
+    - name: kafka-internal
       port: 9092
       targetPort: 9092
+    - name: kafka-external
+      port: 19092
+      targetPort: 9093
+    - name: schema-registry
+      port: 8081
+      targetPort: 8081
     - name: admin
       port: 9644
       targetPort: 9644
@@ -38,7 +44,11 @@ spec:
           image: docker.redpanda.com/redpandadata/redpanda:v23.3.3
           ports:
             - containerPort: 9092
-              name: kafka
+              name: kafka-internal
+            - containerPort: 9093
+              name: kafka-external
+            - containerPort: 8081
+              name: schema-registry
             - containerPort: 9644
               name: admin
             - containerPort: 33145
@@ -51,19 +61,20 @@ spec:
             - /usr/bin/rpk
             - redpanda
             - start
-            - --kafka-addr=0.0.0.0:9092
-            - --advertise-kafka-addr=redpanda.default.svc.cluster.local:9092
+            - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:9093
+            - --advertise-kafka-addr=internal://redpanda.default.svc.cluster.local:9092,external://localhost:19092
             - --pandaproxy-addr=0.0.0.0:8082
             - --advertise-pandaproxy-addr=redpanda.default.svc.cluster.local:8082
             - --schema-registry-addr=0.0.0.0:8081
             - --rpc-addr=0.0.0.0:33145
             - --advertise-rpc-addr=redpanda.default.svc.cluster.local:33145
-            - --mode=dev-container
             - --smp=1
             - --memory=1G
             - --reserve-memory=0M
             - --overprovisioned
             - --node-id=0
+            - --check=false
+            - --mode=dev-container
           resources:
             requests:
               memory: '1Gi'
