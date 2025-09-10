@@ -57,7 +57,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     };
 
     // KafkaJS expects a LogCreator: (level) => logFunction
-    const PinoLogCreator: logCreator = (level) => {
+    const PinoLogCreator: logCreator = (_level) => {
       return ({ namespace, level, label, log }: LogEntry) => {
         const { message, ...extra } = log;
         context.logger[toPinoLevel(level)](
@@ -167,34 +167,31 @@ export class KafkaConsumer implements IKafkaConsumer {
   }
 
   public async run() {
-    const instance = this;
-    const context = this.context;
-
     const topic = this.topics.topics[0];
 
     await this.connectPublisher();
 
-    context.logger.info(`Subscribing to topic: ${topic}...`);
+    this.context.logger.info(`Subscribing to topic: ${topic}...`);
 
     await this.consumer.subscribe(this.topics);
 
-    context.logger.info(`Subscribed to topic: ${topic}`);
+    this.context.logger.info(`Subscribed to topic: ${topic}`);
 
-    context.logger.info('Starting consumer...');
+    this.context.logger.info('Starting consumer...');
 
     await this.consumer.run({
       eachMessage: async (payload) => {
-        context.logger = context.logger.child({
-          consumer_name: instance.consumerService.constructor.name,
+        this.context.logger = this.context.logger.child({
+          consumer_name: this.consumerService.constructor.name,
           consumer_topic: payload.topic,
           consumer_partition: payload.partition,
         });
 
-        context.logger.info('New message received');
+        this.context.logger.info('New message received');
 
         try {
           if (!payload.message.value) {
-            context.logger.error('Message value is null');
+            this.context.logger.error('Message value is null');
 
             return;
           }
@@ -222,35 +219,35 @@ export class KafkaConsumer implements IKafkaConsumer {
             ...payload,
             message: {
               ...payload.message,
-              value: await instance.schemaRegistry.decode(payload.message.value),
+              value: await this.schemaRegistry.decode(payload.message.value),
             },
           };
 
-          context.logger.debug({ payload: decodedMessage.message.value }, 'Received message value');
-          context.logger.debug({ metadata }, 'Received metadata');
+          this.context.logger.debug({ payload: decodedMessage.message.value }, 'Received message value');
+          this.context.logger.debug({ metadata }, 'Received metadata');
 
-          const response = await instance.consumerService.processMessage(
-            context,
+          const response = await this.consumerService.processMessage(
+            this.context,
             { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
-            instance,
+            this,
           );
 
           if (response.topic && response.schema && response.payload) {
-            context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schema}`);
+            this.context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schema}`);
 
-            await instance.publish({
+            await this.publish({
               topic: response.topic,
               schemaName: response.schema,
               payload: response.payload,
               metadata: response.metadata,
             });
 
-            context.logger.info(`Message to topic ${response.topic} with schema ${response.schema} sent successfully`);
+            this.context.logger.info(`Message to topic ${response.topic} with schema ${response.schema} sent successfully`);
           } else {
-            context.logger.info('No response given');
+            this.context.logger.info('No response given');
           }
 
-          await instance.consumer.commitOffsets([
+          await this.consumer.commitOffsets([
             {
               topic: payload.topic,
               partition: payload.partition,
@@ -258,14 +255,14 @@ export class KafkaConsumer implements IKafkaConsumer {
             },
           ]);
 
-          context.logger.info('Message processed successfully');
+          this.context.logger.info('Message processed successfully');
         } catch (error) {
-          context.logger.error(error, 'Error processing message');
+          this.context.logger.error(error, 'Error processing message');
         }
       },
     });
 
-    context.logger.info(`Waiting for messages at topic ${topic}...`);
+    this.context.logger.info(`Waiting for messages at topic ${topic}...`);
   }
 }
 
