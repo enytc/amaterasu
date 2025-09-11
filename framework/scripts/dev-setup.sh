@@ -10,6 +10,8 @@ echo "Setting up dev environment..." &&
   # Install shfmt
   apt-get install -y shfmt &&
 
-  # Install tilt
-  curl -fsSL https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh | bash &&
-  echo "✅ Setup completed \o/"
+  # Update npm to the latest version
+  npm install -g npm@latest &&
+
+  # Install npm dependencies
+  npm install

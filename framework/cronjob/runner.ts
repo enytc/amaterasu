@@ -4,6 +4,7 @@ import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { Context } from '@framework/interfaces/context';
 import { ICronJob } from '@framework/interfaces/cronjob';
 import { createPublisher } from '@framework/kafka/consumer';
+import { createDependencies } from '@shared/dependencies';
 
 // Module imports
 import cron, { ScheduledTask, TaskOptions } from 'node-cron';
@@ -110,6 +111,10 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
 
   context.logger.info(`Cron job ${cronJob.constructor.name} loaded successfully`);
 
+  const deps = createDependencies(context);
+
+  context = await deps.load();
+
   const cronJobRunner = new CronJobRunner(context);
 
   // Schedule job
@@ -120,6 +125,7 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
 
     try {
       cronJobRunner.stopAll();
+      await deps.close();
     } catch (error) {
       context.logger.error(error, 'Error while stopping jobs');
     }

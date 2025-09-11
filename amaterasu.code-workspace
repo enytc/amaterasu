@@ -51,12 +51,16 @@
     "git.enableSmartCommit": true,
     "files.exclude": {
       "**/node_modules": true,
+      "**/.git/**": true,
+      "**/dist/**": true,
     },
     "search.exclude": {
       "**/node_modules": true,
     },
     "files.watcherExclude": {
       "**/node_modules": true,
+      "**/.git/**": true,
+      "**/dist/**": true,
     },
     "[typescript]": {
       "editor.codeActionsOnSave": {
@@ -67,20 +71,19 @@
       "editor.formatOnPaste": true,
     },
     "typescript.tsserver.maxTsServerMemory": 4096,
+    "typescript.updateImportsOnFileMove.enabled": "always",
+    "typescript.tsdk": "Root/node_modules/typescript/lib",
     "[shellscript]": {
-      "editor.defaultFormatter": "foxundermoon.shell-format",
       "editor.tabSize": 4,
       "editor.formatOnSave": true,
       "editor.formatOnPaste": true,
     },
     "[dockerfile]": {
-      "editor.defaultFormatter": "foxundermoon.shell-format",
       "editor.tabSize": 4,
       "editor.formatOnSave": true,
       "editor.formatOnPaste": true,
     },
     "[ignore]": {
-      "editor.defaultFormatter": "foxundermoon.shell-format",
       "editor.tabSize": 4,
       "editor.formatOnSave": true,
       "editor.formatOnPaste": true,
@@ -92,5 +95,6 @@
       "editor.tabSize": 4,
     },
     "makefile.configureOnOpen": false,
+    "oxc.enable": true,
   },
 }

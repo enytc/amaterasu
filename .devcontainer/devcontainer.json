@@ -13,7 +13,7 @@
   "customizations": {
     "vscode": {
       "extensions": [
-        "Google.gemini-cli-vscode-ide-companion",
+        "GitHub.copilot-chat",
         "editorconfig.editorconfig",
         "yzhang.markdown-all-in-one",
         "foxundermoon.shell-format",
@@ -21,16 +21,16 @@
         "dotenv.dotenv-vscode",
         "ms-vscode.vscode-json",
         "redhat.vscode-yaml",
+        "oxc.oxc-vscode",
         "esbenp.prettier-vscode",
         "christian-kohler.npm-intellisense",
-        "oven.bun-vscode",
         "streetsidesoftware.avro",
-        "tilt-dev.Tiltfile",
         "ms-azuretools.vscode-containers",
         "wayou.vscode-todo-highlight",
         "mutantdino.resourcemonitor"
       ],
       "settings": {
+        "extensions.ignoreRecommendations": true,
         "terminal.integrated.defaultProfile.linux": "zsh",
         "terminal.integrated.profiles.linux": {
           "zsh": {

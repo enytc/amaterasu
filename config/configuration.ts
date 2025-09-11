@@ -102,6 +102,7 @@ interface I18nConfig {
 interface RedisConfig {
   webhooks: string;
   subscriptions: string;
+  tokens: string;
   audit: string;
   cache: string;
 }
@@ -176,8 +177,9 @@ const configurations: IConfiguration = {
     redis: {
       webhooks: `${env.REDIS_URL}/0`,
       subscriptions: `${env.REDIS_URL}/1`,
-      audit: `${env.REDIS_URL}/2`,
-      cache: `${env.REDIS_URL}/3`,
+      tokens: `${env.REDIS_URL}/2`,
+      audit: `${env.REDIS_URL}/3`,
+      cache: `${env.REDIS_URL}/4`,
     },
   },
 };

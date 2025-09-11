@@ -1,10 +1,12 @@
 // Application imports
 import config from '@config';
+import { createMemoryDatabase } from '@framework/dependencies/memory';
+import { createConsumerIdempotency } from '@framework/helpers/consumer-idempotency';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { ConsumerPublish, IConsumer } from '@framework/interfaces/consumer';
 import { Context } from '@framework/interfaces/context';
-
 import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
+import { createDependencies } from '@shared/dependencies';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logCreator, LogEntry, logLevel, Producer } from 'kafkajs';
 
 // Module imports
@@ -226,11 +228,49 @@ export class KafkaConsumer implements IKafkaConsumer {
           this.context.logger.debug({ payload: decodedMessage.message.value }, 'Received message value');
           this.context.logger.debug({ metadata }, 'Received metadata');
 
+          //
+          // Consumer Idempotency
+          //
+
+          if (!metadata.idempotency_key) {
+            this.context.logger.error('Idempotency key is missing in metadata');
+
+            return;
+          }
+
+          if (!this.context.memoryDatabase) {
+            this.context.logger.error('Memory database is not initialized');
+
+            return;
+          }
+
+          // Initialize consumer idempotency manager
+          const consumerIdempotency = createConsumerIdempotency(this.context.memoryDatabase);
+
+          // Idempotency Key
+          const idempotencyKey = `${decodedMessage.topic}-${metadata.idempotency_key}`;
+          // End of Idempotency Key
+
+          // Check if event is already processed
+          const isProcessing = await consumerIdempotency.checkEventStatus(idempotencyKey, 'processing');
+
+          if (isProcessing) {
+            this.context.logger.warn(`Event with idempotency key ${idempotencyKey} is already being processed by another consumer`);
+
+            return;
+          }
+
+          //
+
           const response = await this.consumerService.processMessage(
             this.context,
             { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
             this,
           );
+
+          //
+          // End of Consumer Idempotency
+          //
 
           if (response.topic && response.schema && response.payload) {
             this.context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schema}`);
@@ -291,6 +331,16 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
   const topics = { topics: [consumerService.topic] };
   const groupId = `${consumerService.topic}-group`;
 
+  const deps = createDependencies(context);
+
+  context = await deps.load();
+
+  const memoryDatabase = createMemoryDatabase(context, config.framework.redis.audit);
+
+  await memoryDatabase.connect();
+
+  context = { ...context, memoryDatabase };
+
   const consumer = new KafkaConsumer(context, topics, groupId);
 
   context.logger.info('Setting consumer service...');
@@ -311,6 +361,8 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
     try {
       await consumer.disconnectConsumer();
       await consumer.disconnectPublisher();
+      await memoryDatabase.disconnect();
+      await deps.close();
     } catch (error) {
       context.logger.error(error, 'Error while disconnecting from Kafka');
     }
