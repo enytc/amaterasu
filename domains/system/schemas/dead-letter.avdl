@@ -1,0 +1,12 @@
+@namespace("com.enytc.amaterasu.system.deadletter.v1")
+protocol DeadLetterMessage {
+  record Message {
+    string topic;
+    string partition;
+    string offset;
+    string payload;
+    string metadata;
+    string error;
+    string error_stack;
+  }
+}

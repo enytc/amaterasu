@@ -1,7 +1,6 @@
 // Application imports
 import { Context } from '@framework/interfaces/context';
 import { ICronJob } from '@framework/interfaces/cronjob';
-import { IKafkaConsumer } from '@framework/kafka/consumer';
 
 // Module imports
 import { v4 as uuid } from 'uuid';
@@ -23,14 +22,18 @@ export default class TestCronJob implements ICronJob {
     this.useSchemas = ['domains.communications.email.schemas.sender'];
   }
 
-  public async handler(context: Context, internalConsumer: IKafkaConsumer) {
+  public async handler(context: Context) {
     // Do nothing
     context.logger.info('Running inside job 123...');
 
     const topic = 'communications-email';
     const schemaName = this.useSchemas[0];
 
-    await internalConsumer.publish({
+    if (!context.dataStreaming) {
+      throw new Error('Data streaming is not available in the context.');
+    }
+
+    await context.dataStreaming.publish({
       topic: topic,
       schemaName: schemaName,
       payload: {

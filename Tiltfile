@@ -47,7 +47,7 @@ k8s_yaml('.deployments/dragonfly.yml')
 k8s_resource('dragonfly', port_forwards=6379, labels=['dependencies'])
 
 k8s_yaml('.deployments/redpanda.yml')
-k8s_resource('redpanda', port_forwards=[19092, 8081], labels=['dependencies'])
+k8s_resource('redpanda', port_forwards=19092, labels=['dependencies'])
 
 k8s_yaml('.deployments/redpanda-console.yml')
 k8s_resource('redpanda-console', port_forwards=8080, labels=['dependencies'], resource_deps=['redpanda'])

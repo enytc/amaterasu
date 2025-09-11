@@ -3,6 +3,7 @@ import { IMemoryDatabase } from '@framework/interfaces/memory';
 type EventData = {
   topic: string;
   next_topic: string;
+  next_schema_name: string;
   input: string;
   output: string;
   metadata: string;
@@ -30,12 +31,17 @@ export class ConsumerIdempotency {
   public async markEventAsProcessed(idempotencyKey: string, data: EventData): Promise<void> {
     const dataToUpdate = {
       next_topic: data.next_topic,
+      next_schema_name: data.next_schema_name,
       output: data.output,
       status: 'processed',
       processed_at: new Date().toISOString(),
     };
 
     await this.client.updateHashSet(idempotencyKey, dataToUpdate);
+  }
+
+  public async getEventData(idempotencyKey: string): Promise<Record<string, string> | null> {
+    return await this.client.getHashSet(idempotencyKey);
   }
 
   public async unlockIdempotencyKey(idempotencyKey: string): Promise<void> {

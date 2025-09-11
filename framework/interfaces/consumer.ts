@@ -1,6 +1,5 @@
 // Application imports
 import { Context } from '@framework/interfaces/context';
-import { IKafkaConsumer } from '@framework/kafka/consumer';
 
 export type ConsumerPayload = {
   topic: string;
@@ -11,7 +10,7 @@ export type ConsumerPayload = {
 
 export type ConsumerResponse = {
   topic?: string;
-  schema?: string;
+  schemaName?: string;
   payload?: Record<string, any>;
   metadata?: Record<string, any>;
 };
@@ -28,5 +27,5 @@ export interface IConsumer {
   readonly requireDatabase: boolean;
   readonly requirePubSub: boolean;
   readonly useSchemas: Array<string>;
-  processMessage: (context: Context, payload: ConsumerPayload, internalConsumer: IKafkaConsumer) => Promise<ConsumerResponse>;
+  processMessage: (context: Context, payload: ConsumerPayload) => Promise<ConsumerResponse>;
 }

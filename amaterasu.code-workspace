@@ -64,8 +64,8 @@
     },
     "[typescript]": {
       "editor.codeActionsOnSave": {
-        "source.organizeImports": "always",
-        "source.fixAll": "always",
+        "source.organizeImports": "explicit",
+        "source.fixAll": "explicit",
       },
       "editor.formatOnSave": true,
       "editor.formatOnPaste": true,

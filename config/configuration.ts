@@ -9,6 +9,7 @@ const env = cleanEnv(process.env, {
     choices: ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'],
   }),
   GLOBAL_TIMEOUT: num(),
+  NAMESPACE: str(),
   // Adapters
   SENTRY_DSN: str(),
   REDIS_URL: str(),
@@ -89,6 +90,8 @@ interface KafkaConfig {
   requestTimeout: number;
   connectionTimeout: number;
   enforceRequestTimeout: boolean;
+  deadLetterTopic: string;
+  deadLetterSchemaName: string;
 }
 
 interface SentryConfig {
@@ -116,6 +119,7 @@ interface FrameworkConfig {
 }
 
 export interface IConfiguration {
+  namespace: string;
   environment: EnvironmentConfig;
   logger: LoggerConfig;
   shared: SharedConfig;
@@ -124,6 +128,7 @@ export interface IConfiguration {
 
 // Structured Configs
 const configurations: IConfiguration = {
+  namespace: env.NAMESPACE,
   environment: {
     name: env.NODE_ENV,
     timeout: env.GLOBAL_TIMEOUT,
@@ -167,6 +172,8 @@ const configurations: IConfiguration = {
       requestTimeout: 30000,
       connectionTimeout: 30000,
       enforceRequestTimeout: true,
+      deadLetterTopic: `${env.NAMESPACE}-dead-letter`,
+      deadLetterSchemaName: 'domains.system.schemas.dead-letter',
     },
     sentry: {
       dsn: env.SENTRY_DSN,

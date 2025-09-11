@@ -1,4 +1,4 @@
-.PHONY: help code setup deps clean-deps build lint fmt env export info
+.PHONY: help code setup deps clean-deps build lint fmt count-lines env export info
 
 # Variables
 APP_NAME := amaterasu
@@ -37,6 +37,9 @@ lint: ## Lint files
 
 fmt: ## Format files
 	@npm run format
+
+count-lines: ## Count lines of code
+	@cloc --exclude-dir=node_modules .
 
 export: ## Export emails
 	@npm run export

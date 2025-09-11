@@ -95,6 +95,9 @@ export class KafkaConsumer implements IKafkaConsumer {
       groupId: this.groupId,
       allowAutoTopicCreation: config.environment.isDev ? true : false,
       maxInFlightRequests: 1,
+      retry: {
+        retries: Number.MAX_SAFE_INTEGER,
+      },
     });
 
     await this.consumer.connect();
@@ -117,7 +120,7 @@ export class KafkaConsumer implements IKafkaConsumer {
       idempotent: true,
       maxInFlightRequests: 1,
       retry: {
-        retries: 5,
+        retries: 8,
       },
     });
 
@@ -163,7 +166,7 @@ export class KafkaConsumer implements IKafkaConsumer {
     const encodedMessage = await this.schemaRegistry.encode(schemaId, args.payload);
 
     await this.producer.send({
-      topic: args.topic,
+      topic: `${config.namespace}-${args.topic}`,
       messages: [{ value: encodedMessage, headers: args.metadata }],
     });
   }
@@ -251,6 +254,8 @@ export class KafkaConsumer implements IKafkaConsumer {
           const idempotencyKey = `${decodedMessage.topic}-${metadata.idempotency_key}`;
           // End of Idempotency Key
 
+          this.context.logger = this.context.logger.child({ consumer_idempotency_key: idempotencyKey });
+
           // Check if event is already processed
           const isProcessing = await consumerIdempotency.checkEventStatus(idempotencyKey, 'processing');
 
@@ -261,41 +266,120 @@ export class KafkaConsumer implements IKafkaConsumer {
           }
 
           //
+          // Process message
+          //
 
-          const response = await this.consumerService.processMessage(
-            this.context,
-            { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
-            this,
-          );
+          const commitOffsets = async () => {
+            await this.consumer.commitOffsets([
+              {
+                topic: payload.topic,
+                partition: payload.partition,
+                offset: (Number(payload.message.offset) + 1).toString(),
+              },
+            ]);
+          };
+
+          try {
+            // Check if event is already processed
+            const alreadyProcessed = await consumerIdempotency.checkEventStatus(idempotencyKey, 'processed');
+
+            if (alreadyProcessed) {
+              this.context.logger.warn(`Event with idempotency key ${idempotencyKey} has already been processed, propagating message...`);
+
+              const eventData = await consumerIdempotency.getEventData(idempotencyKey);
+
+              await this.publish({
+                topic: eventData?.next_topic || '',
+                schemaName: eventData?.next_schema_name || '',
+                payload: eventData?.output ? JSON.parse(eventData.output) : {},
+                metadata: JSON.parse(eventData?.metadata || '{}'),
+              });
+
+              await commitOffsets();
+
+              this.context.logger.info('Message propagated successfully');
+
+              return;
+            }
+
+            // Create event in processing state
+            await consumerIdempotency.createEvent(idempotencyKey, {
+              topic: decodedMessage.topic,
+              next_topic: '',
+              next_schema_name: '',
+              input: JSON.stringify(decodedMessage.message.value),
+              output: '',
+              metadata: JSON.stringify(metadata),
+            });
+
+            // Process message
+            this.context.logger.info('Processing message...');
+
+            const response = await this.consumerService.processMessage(
+              { ...this.context, dataStreaming: this },
+              { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
+            );
+
+            // Mark event as processed
+            await consumerIdempotency.markEventAsProcessed(idempotencyKey, {
+              topic: decodedMessage.topic,
+              next_topic: response.topic || '',
+              next_schema_name: response.schemaName || '',
+              input: JSON.stringify(decodedMessage.message.value),
+              output: response.payload ? JSON.stringify(response.payload) : '',
+              metadata: JSON.stringify(metadata),
+            });
+
+            await commitOffsets();
+
+            if (response.topic && response.schemaName && response.payload) {
+              this.context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schemaName}`);
+
+              await this.publish({
+                topic: response.topic,
+                schemaName: response.schemaName,
+                payload: response.payload,
+                metadata: response.metadata || {},
+              });
+
+              this.context.logger.info(`Message to topic ${response.topic} with schema ${response.schemaName} sent successfully`);
+            } else {
+              this.context.logger.info('No response given');
+            }
+          } catch (error) {
+            // Send to dead-letter topic
+            await this.publish({
+              topic: config.framework.kafka.deadLetterTopic,
+              schemaName: config.framework.kafka.deadLetterSchemaName,
+              payload: {
+                topic: decodedMessage.topic,
+                partition: decodedMessage.partition,
+                offset: decodedMessage.message.offset,
+                payload: decodedMessage.message.value,
+                metadata: metadata,
+                error: (error as Error).message,
+                error_stack: (error as Error).stack || '',
+              },
+              metadata: {
+                idempotency_key: metadata.idempotency_key || '',
+                retries: metadata.retries ? String(Number(metadata.retries) + 1) : '1',
+              },
+            });
+
+            await commitOffsets();
+
+            throw error;
+          }
+
+          //
+          // End of message processing
+          //
+
+          this.context.logger.info('Message processed successfully');
 
           //
           // End of Consumer Idempotency
           //
-
-          if (response.topic && response.schema && response.payload) {
-            this.context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schema}`);
-
-            await this.publish({
-              topic: response.topic,
-              schemaName: response.schema,
-              payload: response.payload,
-              metadata: response.metadata,
-            });
-
-            this.context.logger.info(`Message to topic ${response.topic} with schema ${response.schema} sent successfully`);
-          } else {
-            this.context.logger.info('No response given');
-          }
-
-          await this.consumer.commitOffsets([
-            {
-              topic: payload.topic,
-              partition: payload.partition,
-              offset: (Number(payload.message.offset) + 1).toString(),
-            },
-          ]);
-
-          this.context.logger.info('Message processed successfully');
         } catch (error) {
           this.context.logger.error(error, 'Error processing message');
         }
@@ -328,8 +412,9 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
 
   context.logger.info(`Consumer ${consumerService.constructor.name} loaded successfully`);
 
-  const topics = { topics: [consumerService.topic] };
-  const groupId = `${consumerService.topic}-group`;
+  const topic = `${config.namespace}-${consumerService.topic}`;
+  const topics = { topics: [topic] };
+  const groupId = `${topic}-group`;
 
   const deps = createDependencies(context);
 
@@ -351,7 +436,9 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
 
   context.logger.info('Registering schemas...');
 
-  await consumer.registerSchemas(consumerService.useSchemas);
+  const schemas = consumerService.useSchemas;
+
+  await consumer.registerSchemas([...schemas, config.framework.kafka.deadLetterSchemaName]);
 
   context.logger.info('Schemas registered');
 

@@ -60,7 +60,7 @@ class CronJobRunner {
       context.logger.info('Running job...');
 
       try {
-        await job.handler(context, publisher);
+        await job.handler({ ...context, dataStreaming: publisher });
       } catch (error) {
         context.logger.error(error, 'An error occured inside the job');
       }

@@ -13,5 +13,8 @@ echo "Setting up dev environment..." &&
   # Update npm to the latest version
   npm install -g npm@latest &&
 
+  # Install code line counter
+  npm install -g cloc &&
+
   # Install npm dependencies
   npm install
