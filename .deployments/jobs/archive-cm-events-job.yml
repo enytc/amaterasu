@@ -2,25 +2,25 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   labels:
-    app: test-cronjob-job
-  name: test-cronjob-job
+    app: archive-cm-events-job
+  name: archive-cm-events-job
 spec:
   selector:
     matchLabels:
-      app: test-cronjob-job
+      app: archive-cm-events-job
   template:
     metadata:
       labels:
-        app: test-cronjob-job
+        app: archive-cm-events-job
     spec:
       containers:
-        - name: amaterasu-test-cronjob-job
+        - name: amaterasu-archive-cm-events-job
           image: 'amaterasu-image'
           env:
             - name: SERVICE_TYPE
               value: 'cronjob'
             - name: SERVICE_NAME
-              value: 'domains.account.user.jobs.test-cronjob'
+              value: 'domains.system.jobs.archive-consumer-events'
           envFrom:
             - configMapRef:
                 name: amaterasu

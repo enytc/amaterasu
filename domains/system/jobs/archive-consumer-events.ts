@@ -5,7 +5,7 @@ import { ICronJob } from '@framework/interfaces/cronjob';
 // Module imports
 import { v4 as uuid } from 'uuid';
 
-export default class TestCronJob implements ICronJob {
+export default class ArchiveConsumerEventsCronJob implements ICronJob {
   public readonly schedule: string;
   public readonly timezone: string;
   public readonly noOverlap: boolean;

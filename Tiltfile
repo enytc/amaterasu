@@ -52,8 +52,8 @@ k8s_resource('redpanda', port_forwards=19092, labels=['dependencies'])
 k8s_yaml('.deployments/redpanda-console.yml')
 k8s_resource('redpanda-console', port_forwards=8080, labels=['dependencies'], resource_deps=['redpanda'])
 
-k8s_yaml('.deployments/jobs/test-cronjob-job.yml')
-k8s_resource('test-cronjob-job', labels=['cronjobs'], resource_deps=["dragonfly", "redpanda"])
+k8s_yaml('.deployments/jobs/archive-cm-events-job.yml')
+k8s_resource('archive-cm-events-job', labels=['cronjobs'], resource_deps=["dragonfly", "redpanda"])
 
 k8s_yaml('.deployments/consumers/communications-email-csm.yml')
 k8s_resource('communications-email-csm', labels=['consumers'], resource_deps=["dragonfly", "redpanda"])
