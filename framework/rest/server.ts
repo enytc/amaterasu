@@ -135,7 +135,10 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
 
   context = await deps.load();
 
-  const memoryDatabase = createMemoryDatabase(context, config.framework.redis.webhooks);
+  const memoryDatabase = createMemoryDatabase(
+    context,
+    (config.framework.redis as unknown as Record<string, (typeof config.framework.redis)[keyof typeof config.framework.redis]>)[config.framework.gateway.name],
+  );
 
   await memoryDatabase.connect();
 
