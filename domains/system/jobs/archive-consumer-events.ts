@@ -6,21 +6,12 @@ import { ICronJob } from '@framework/interfaces/cronjob';
 import { v4 as uuid } from 'uuid';
 
 export default class ArchiveConsumerEventsCronJob implements ICronJob {
-  public readonly schedule: string;
-  public readonly timezone: string;
-  public readonly noOverlap: boolean;
-  public readonly requireDatabase: boolean;
-  public readonly requireDataStreaming: boolean;
-  public readonly useSchemas: string[];
-
-  constructor() {
-    this.schedule = '*/10 * * * * *';
-    this.timezone = 'America/Sao_Paulo';
-    this.noOverlap = false;
-    this.requireDatabase = false;
-    this.requireDataStreaming = true;
-    this.useSchemas = ['domains.communications.email.schemas.sender'];
-  }
+  public readonly schedule: string = '*/10 * * * * *';
+  public readonly timezone: string = 'America/Sao_Paulo';
+  public readonly noOverlap: boolean = false;
+  public readonly requireDatabase: boolean = false;
+  public readonly requireDataStreaming: boolean = true;
+  public readonly useSchemas: Array<string> = ['domains.communications.email.schemas.sender'];
 
   public async handler(context: Context) {
     // Do nothing

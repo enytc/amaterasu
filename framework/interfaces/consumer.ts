@@ -1,6 +1,17 @@
 // Application imports
 import { Context } from '@framework/interfaces/context';
 
+export interface IKafkaConsumer {
+  setConsumerService: (service: IConsumer) => void;
+  connectConsumer: () => Promise<void>;
+  disconnectConsumer: () => Promise<void>;
+  connectPublisher: () => Promise<void>;
+  disconnectPublisher: () => Promise<void>;
+  run: () => Promise<void>;
+  registerSchemas: (schemaPaths: Array<string>) => Promise<void>;
+  publish: (args: ConsumerPublish) => Promise<void>;
+}
+
 export type ConsumerPayload = {
   topic: string;
   partition: number;

@@ -35,37 +35,35 @@ class CronJobRunner {
       noOverlap: job.noOverlap,
     };
 
-    const context = this.context;
-
-    const publisher = await createPublisher(context);
+    const publisher = await createPublisher(this.context);
 
     if (job.requireDataStreaming) {
-      context.logger.info('Registering schemas...');
+      this.context.logger.info('Registering schemas...');
 
       await publisher.registerSchemas(job.useSchemas);
 
-      context.logger.info('Schemas registered');
+      this.context.logger.info('Schemas registered');
 
       await publisher.connectPublisher();
     }
 
     const jobHandler = async () => {
-      context.logger = context.logger.child({
+      this.context.logger = this.context.logger.child({
         cron_job_name: job.constructor.name,
         cron_job_schedule: job.schedule,
         cron_job_timezone: job.timezone,
         cron_job_no_overlap: job.noOverlap,
       });
 
-      context.logger.info('Running job...');
+      this.context.logger.info('Running job...');
 
       try {
-        await job.handler({ ...context, dataStreaming: publisher });
+        await job.handler({ ...this.context, dataStreaming: publisher });
       } catch (error) {
-        context.logger.error(error, 'An error occured inside the job');
+        this.context.logger.error(error, 'An error occured inside the job');
       }
 
-      context.logger.info('Job completed');
+      this.context.logger.info('Job completed');
     };
 
     const scheduledJob = cron.schedule(job.schedule, jobHandler, options);
@@ -76,27 +74,23 @@ class CronJobRunner {
   }
 
   public startAll(): void {
-    const context = this.context;
-
     this.jobs.forEach((job) => {
       try {
         job.start();
       } catch (error) {
-        context.logger.error(error, 'Error starting job');
+        this.context.logger.error(error, 'Error starting job');
       }
     });
 
-    context.logger.info('All cron jobs started');
+    this.context.logger.info('All cron jobs started');
   }
 
   public stopAll(): void {
-    const context = this.context;
-
     this.jobs.forEach((job) => {
       job.stop();
     });
 
-    context.logger.info('All cron jobs stopped');
+    this.context.logger.info('All cron jobs stopped');
   }
 }
 
@@ -126,6 +120,8 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
     try {
       cronJobRunner.stopAll();
       await deps.close();
+
+      context.logger.info('Cron job runner shutdown complete');
     } catch (error) {
       context.logger.error(error, 'Error while stopping jobs');
     }

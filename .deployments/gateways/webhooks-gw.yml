@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhooks-gw
+spec:
+  selector:
+    app: webhooks-gw
+  ports:
+    - name: http
+      port: 8881
+      targetPort: 8881
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: webhooks-gw
+  name: webhooks-gw
+spec:
+  selector:
+    matchLabels:
+      app: webhooks-gw
+  template:
+    metadata:
+      labels:
+        app: webhooks-gw
+    spec:
+      containers:
+        - name: amaterasu-webhooks-gw
+          image: 'amaterasu-image'
+          ports:
+            - containerPort: 8881
+          env:
+            - name: SERVICE_TYPE
+              value: 'rest'
+            - name: SERVICE_NAME
+              value: 'gateways.webhooks'
+            - name: GATEWAY_NAME
+              value: 'webhooks'
+            - name: GATEWAY_PORT
+              value: '8881'
+          envFrom:
+            - configMapRef:
+                name: amaterasu
+      terminationGracePeriodSeconds: 30

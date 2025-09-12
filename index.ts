@@ -3,6 +3,7 @@ import config from '@config';
 import { createCronJobRunner } from '@framework/cronjob/runner';
 import { Context } from '@framework/interfaces/context';
 import { createConsumer } from '@framework/kafka/consumer';
+import { createRestServer } from '@framework/rest/server';
 
 // Module imports
 import * as pino from 'pino';
@@ -21,6 +22,12 @@ const consumerInitializer = async (context: Context) => {
   await consumer.connectConsumer();
 
   await consumer.run();
+};
+
+const restGatewayInitializer = async (context: Context) => {
+  const server = await createRestServer(context);
+
+  await server.start();
 };
 
 const main = async () => {
@@ -44,6 +51,10 @@ const main = async () => {
 
     case 'consumer':
       await consumerInitializer(context);
+      break;
+
+    case 'rest':
+      await restGatewayInitializer(context);
       break;
 
     default:

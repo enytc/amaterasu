@@ -57,3 +57,6 @@ k8s_resource('archive-cm-events-job', labels=['cronjobs'], resource_deps=["drago
 
 k8s_yaml('.deployments/consumers/communications-email-csm.yml')
 k8s_resource('communications-email-csm', labels=['consumers'], resource_deps=["dragonfly", "redpanda"])
+
+k8s_yaml('.deployments/gateways/webhooks-gw.yml')
+k8s_resource('webhooks-gw', port_forwards=8881, labels=['gateways'], resource_deps=["dragonfly", "redpanda"])

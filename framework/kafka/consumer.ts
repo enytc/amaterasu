@@ -3,7 +3,7 @@ import config from '@config';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
 import { createConsumerIdempotency } from '@framework/helpers/consumer-idempotency';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
-import { ConsumerPublish, IConsumer } from '@framework/interfaces/consumer';
+import { ConsumerPublish, IConsumer, IKafkaConsumer } from '@framework/interfaces/consumer';
 import { Context } from '@framework/interfaces/context';
 import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-schema-registry';
 import { createDependencies } from '@shared/dependencies';
@@ -11,17 +11,6 @@ import { Consumer, ConsumerSubscribeTopics, Kafka, logCreator, LogEntry, logLeve
 
 // Module imports
 import path from 'path';
-
-export interface IKafkaConsumer {
-  setConsumerService: (service: IConsumer) => void;
-  connectConsumer: () => Promise<void>;
-  disconnectConsumer: () => Promise<void>;
-  connectPublisher: () => Promise<void>;
-  disconnectPublisher: () => Promise<void>;
-  run: () => Promise<void>;
-  registerSchemas: (schemaPaths: Array<string>) => Promise<void>;
-  publish: (args: ConsumerPublish) => Promise<void>;
-}
 
 export class KafkaConsumer implements IKafkaConsumer {
   private readonly context: Context;
@@ -450,6 +439,8 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
       await consumer.disconnectPublisher();
       await memoryDatabase.disconnect();
       await deps.close();
+
+      context.logger.info('Kafka consumer shutdown complete');
     } catch (error) {
       context.logger.error(error, 'Error while disconnecting from Kafka');
     }

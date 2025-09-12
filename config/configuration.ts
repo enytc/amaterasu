@@ -10,12 +10,19 @@ const env = cleanEnv(process.env, {
   }),
   GLOBAL_TIMEOUT: num(),
   NAMESPACE: str(),
-  // Adapters
+  // Dependencies
   SENTRY_DSN: str(),
   REDIS_URL: str(),
   KAFKA_URL: str(),
   KAFKA_SCHEMA_REGISTRY_URL: str(),
   I18N_DEFAULT_LOCALE: str(),
+  // Gateways
+  GATEWAY_NAME: str({
+    default: 'webhooks',
+  }),
+  GATEWAY_PORT: num({
+    default: 8881,
+  }),
   // Providers
   TWILIO_ACCOUNT_SID: str(),
   TWILIO_AUTH_TOKEN: str(),
@@ -84,6 +91,14 @@ interface ServiceConfig {
   name: string;
 }
 
+interface RedisConfig {
+  webhooks: string;
+  subscriptions: string;
+  tokens: string;
+  audit: string;
+  cache: string;
+}
+
 interface KafkaConfig {
   url: string;
   schemaRegistryUrl: string;
@@ -94,6 +109,11 @@ interface KafkaConfig {
   deadLetterSchemaName: string;
 }
 
+interface GatewayConfig {
+  name: string;
+  port: number;
+}
+
 interface SentryConfig {
   dsn: string;
 }
@@ -102,20 +122,13 @@ interface I18nConfig {
   defaultLocale: string;
 }
 
-interface RedisConfig {
-  webhooks: string;
-  subscriptions: string;
-  tokens: string;
-  audit: string;
-  cache: string;
-}
-
 interface FrameworkConfig {
   service: ServiceConfig;
+  redis: RedisConfig;
   kafka: KafkaConfig;
+  gateway: GatewayConfig;
   sentry: SentryConfig;
   i18n: I18nConfig;
-  redis: RedisConfig;
 }
 
 export interface IConfiguration {
@@ -166,6 +179,13 @@ const configurations: IConfiguration = {
       type: env.SERVICE_TYPE,
       name: env.SERVICE_NAME,
     },
+    redis: {
+      webhooks: `${env.REDIS_URL}/0`,
+      subscriptions: `${env.REDIS_URL}/1`,
+      tokens: `${env.REDIS_URL}/2`,
+      audit: `${env.REDIS_URL}/3`,
+      cache: `${env.REDIS_URL}/4`,
+    },
     kafka: {
       url: env.KAFKA_URL,
       schemaRegistryUrl: env.KAFKA_SCHEMA_REGISTRY_URL,
@@ -175,18 +195,15 @@ const configurations: IConfiguration = {
       deadLetterTopic: `${env.NAMESPACE}-dead-letter`,
       deadLetterSchemaName: 'domains.system.schemas.dead-letter',
     },
+    gateway: {
+      name: env.GATEWAY_NAME,
+      port: env.GATEWAY_PORT,
+    },
     sentry: {
       dsn: env.SENTRY_DSN,
     },
     i18n: {
       defaultLocale: env.I18N_DEFAULT_LOCALE,
-    },
-    redis: {
-      webhooks: `${env.REDIS_URL}/0`,
-      subscriptions: `${env.REDIS_URL}/1`,
-      tokens: `${env.REDIS_URL}/2`,
-      audit: `${env.REDIS_URL}/3`,
-      cache: `${env.REDIS_URL}/4`,
     },
   },
 };
