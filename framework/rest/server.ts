@@ -12,7 +12,6 @@ import { glob } from 'glob';
 import { Hono, Context as RequestContext } from 'hono';
 import { createFactory } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
-import { logger as honoLogger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 
 class RestServer {
@@ -28,10 +27,21 @@ class RestServer {
     this.app = new Hono();
 
     this.app.use('*', secureHeaders());
-    this.app.use(
-      '*',
-      honoLogger((message) => this.context.logger.info(message)),
-    );
+    this.app.use('*', async (c: RequestContext, next) => {
+      const requestLogger = this.context.logger.child({
+        requestMethod: c.req.method,
+        requestPath: c.req.path,
+      });
+
+      const start = Date.now();
+
+      await next();
+
+      const end = Date.now();
+      const duration = end - start;
+
+      requestLogger.info(`[${c.req.method}] ${c.req.path} ${duration}ms`);
+    });
   }
 
   public async registerRoutes(): Promise<void> {
