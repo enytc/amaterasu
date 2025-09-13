@@ -46,7 +46,8 @@
     "twilio": "5.8.0",
     "undici": "7.15.0",
     "uuid": "11.1.0",
-    "ws": "8.18.3"
+    "ws": "8.18.3",
+    "zod": "4.1.8"
   },
   "devDependencies": {
     "@react-email/preview-server": "4.2.0",
