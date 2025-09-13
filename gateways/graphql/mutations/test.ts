@@ -8,7 +8,7 @@ export default class TestQueryResolver implements IQueryResolver {
   resolve: IResolverParams = (_parent, _args, contextValue, _info) => {
     contextValue?.context.logger.info('Test mutation executed');
 
-    return contextValue?.context.pubSub?.publish('TEST', { message: 'Test mutation executed successfully' }).then(() => {
+    return contextValue?.context.pubSub?.publish('TEST', { test: { message: 'Test mutation executed successfully' } }).then(() => {
       return { message: 'Test mutation executed successfully' };
     });
   };

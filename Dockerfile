@@ -14,7 +14,7 @@ RUN npm ci
 
 COPY . .
 
-RUN tsc --build
+RUN npm run build
 
 RUN mkdir locales
 

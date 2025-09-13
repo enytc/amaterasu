@@ -1,5 +1,5 @@
 // Application imports
-import config from '@config';
+import config from '@config/configuration';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
 import { createPubSub } from '@framework/dependencies/pubsub';
 import { createConsumerIdempotency } from '@framework/helpers/consumer-idempotency';

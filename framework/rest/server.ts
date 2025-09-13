@@ -1,5 +1,5 @@
 // Application imports
-import config from '@config';
+import config from '@config/configuration';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
 import { IKafkaConsumer } from '@framework/interfaces/consumer';
 import { Context } from '@framework/interfaces/context';
@@ -31,8 +31,9 @@ class RestServer {
     this.app.use('*', requestId({ headerName: 'X-Request-ID' }));
     this.app.use('*', async (c: RequestContext, next) => {
       const requestLogger = this.context.logger.child({
-        requestMethod: c.req.method,
-        requestPath: c.req.path,
+        request_method: c.req.method,
+        request_path: c.req.path,
+        request_id: c.req.header('X-Request-ID'),
       });
 
       const start = Date.now();
@@ -47,7 +48,7 @@ class RestServer {
   }
 
   public async registerRoutes(): Promise<void> {
-    const routes: Array<string> = await glob(`gateways/${config.framework.gateway.name}/routes/*.ts`);
+    const routes: Array<string> = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/routes/*.ts`);
 
     this.context.logger.info('Registering schemas...');
 
@@ -101,17 +102,19 @@ class RestServer {
     const host = config.framework.gateway.host;
     const port = config.framework.gateway.port;
 
-    return (this.server = await new Promise<ServerType>((resolve, reject) => {
+    this.server = await new Promise<ServerType>((resolve, reject) => {
       try {
         const server = serve({ fetch: this.app.fetch, port }, () => {
-          this.context.logger.info(`HTTP Server ready at http://${host}:${port}`);
-
           resolve(server);
         });
       } catch (err) {
         reject(err);
       }
-    }));
+    });
+
+    this.context.logger.info(`HTTP Server ready at http://${host}:${port}`);
+
+    return this.server;
   }
 
   public async stop(): Promise<void> {

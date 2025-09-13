@@ -9,17 +9,18 @@
     "outDir": "./dist",
     "strictNullChecks": true,
     "esModuleInterop": true,
-    "moduleResolution": "node16",
-    "module": "Node16",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "esnext",
     "baseUrl": "./",
     "paths": {
-      "@*": ["./*"],
-      "@config": ["./config/configuration.ts"],
-      "@gateways": ["./gateways/*"],
-      "@domains": ["./domains/*"],
-      "@shared": ["./shared/*"],
-      "@emails": ["./emails/*"],
-      "@framework": ["./framework/*"]
+      "@*": ["*"],
+      "@config": ["config/*.ts"],
+      "@gateways": ["gateways/*.ts"],
+      "@domains": ["domains/*.ts"],
+      "@shared": ["shared/*.ts"],
+      "@emails": ["emails/*.ts"],
+      "@framework": ["framework/*.ts"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],

@@ -1,5 +1,5 @@
 // Application imports
-import config from '@config';
+import config from '@config/configuration';
 import { createCronJobRunner } from '@framework/cronjob/runner';
 import { createGraphQLServer } from '@framework/graphql/server';
 import { Context } from '@framework/interfaces/context';
@@ -37,15 +37,15 @@ const graphqlGatewayInitializer = async (context: Context) => {
   await server.start();
 };
 
+const serviceType = config.framework.service.type;
+const serviceName = config.framework.service.name;
+
+const applicationLogger = logger.child({
+  service_type: serviceType,
+  service_name: serviceName,
+});
+
 const main = async () => {
-  const serviceType = config.framework.service.type;
-  const serviceName = config.framework.service.name;
-
-  const applicationLogger = logger.child({
-    service_type: serviceType,
-    service_name: serviceName,
-  });
-
   const context = {
     config: config,
     logger: applicationLogger,
@@ -73,4 +73,8 @@ const main = async () => {
   }
 };
 
-main().catch(logger.error);
+const globalErrorHandler = (error: Error) => {
+  logger.error(error, 'An error occured in the main entrypoint');
+};
+
+main().catch(globalErrorHandler);

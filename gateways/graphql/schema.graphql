@@ -9,7 +9,7 @@ type Query {
   """
   A simple query to test the server.
   """
-  test(): Message
+  test: Message
 }
 
 """
@@ -19,7 +19,7 @@ type Mutation {
   """
   A simple mutation to broadcast a message.
   """
-  test(): Message
+  test: Message
 }
 
 """

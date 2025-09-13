@@ -1,4 +1,4 @@
-.PHONY: help code setup deps clean-deps build lint fmt count-lines env export info
+.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails info
 
 # Variables
 APP_NAME := amaterasu
@@ -29,7 +29,7 @@ clean-deps: ## Clean dependencies
 # Build and Run
 build: ## Build the application
 	@echo "Building $(APP_NAME)..."
-	npm run build && npm run build:tsc
+	npm run build:emails && npm run build
 	@echo "✅ Build complete: bin/$(APP_NAME)"
 
 lint: ## Lint files
@@ -41,8 +41,11 @@ fmt: ## Format files
 count-lines: ## Count lines of code
 	@cloc --exclude-dir=node_modules .
 
-export: ## Export emails
-	@npm run export
+dev-emails: ## Start emails dev server
+	@npm run dev:emails
+
+expor-emails: ## Export emails
+	@npm run export:emails
 
 env: ## Run development environment
 	@tilt up

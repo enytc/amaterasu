@@ -11,6 +11,8 @@ RUN apt-get install -y --no-install-recommends tzdata tini coreutils
 
 COPY package*.json /usr/src/app/
 
+RUN npm install -g npm@latest
+
 RUN npm install
 
 COPY . .
@@ -25,4 +27,4 @@ ENV NODE_ENV $NODE_ENV
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-CMD ["npx", "nodemon", "--watch", "**/*.ts", "--exec", "ts-node", "-r", "tsconfig-paths/register", "index.ts", "|", "npx", "pino-pretty"]
+CMD ["npx", "tsx", "watch", "index.ts", "|", "npx", "pino-pretty"]

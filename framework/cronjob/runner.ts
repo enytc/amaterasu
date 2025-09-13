@@ -1,5 +1,5 @@
 // Application imports
-import config from '@config';
+import config from '@config/configuration';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { Context } from '@framework/interfaces/context';
 import { ICronJob } from '@framework/interfaces/cronjob';

@@ -1,5 +1,5 @@
 // Application imports
-import config from '@config';
+import config from '@config/configuration';
 import { Context } from '@framework/interfaces/context';
 
 // Module imports
@@ -15,6 +15,7 @@ import { createDependencies } from '@shared/dependencies';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import requestID from 'express-request-id';
 import fs from 'fs';
 import { glob } from 'glob';
 import { withFilter } from 'graphql-subscriptions';
@@ -45,10 +46,39 @@ export class GraphqlServer {
 
     const serverCleanup = useServer({ schema, context: this.getSubscriptionContext() }, wsServer);
 
+    const RequestLoggerPlugin = {
+      // Fires whenever a GraphQL request is received from a client.
+      requestDidStart: async (requestContext: any) => {
+        if (requestContext.request.operationName !== 'IntrospectionQuery') {
+          this.context.logger.debug(`GraphQL request started with: ${requestContext.request.query} and variables: ${JSON.stringify(requestContext.request.variables)}`);
+        }
+      },
+    };
+
     this.apolloServer = new ApolloServer<IResolverContext>({
       schema,
       status400ForVariableCoercionErrors: true,
+      formatError: (formattedError, error) => {
+        this.context.logger.error(error, 'An error has occurred in the graphql server');
+
+        const genericErrorMessage = 'Internal Server Error!';
+
+        if (formattedError.extensions?.public) {
+          if (error instanceof Error) {
+            return {
+              ...formattedError,
+              message: error.message || genericErrorMessage,
+            };
+          }
+        }
+
+        return {
+          ...formattedError,
+          message: genericErrorMessage,
+        };
+      },
       plugins: [
+        RequestLoggerPlugin,
         ApolloServerPluginDrainHttpServer({ httpServer: this.httpServer }),
         {
           async serverWillStart() {
@@ -93,6 +123,7 @@ export class GraphqlServer {
 
     this.app.use(cors(corsOptions));
     this.app.use(express.json());
+    this.app.use(requestID());
 
     this.app.use(
       '/',
@@ -131,13 +162,13 @@ export class GraphqlServer {
   public async getResolvers() {
     var resolvers: Record<string, any> = {};
 
-    const queryPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'queries', '*.ts'));
-    const mutationPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'mutations', '*.ts'));
-    const subscriptionPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'subscriptions', '*.ts'));
-    const customScalarPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'scalars', '*.ts'));
-    const interfacePaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'interfaces', '*.ts'));
-    const unionPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'unions', '*.ts'));
-    const typePaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'types', '*.ts'));
+    const queryPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/queries/*.ts`);
+    const mutationPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/mutations/*.ts`);
+    const subscriptionPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/subscriptions/*.ts`);
+    const customScalarPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/scalars/*.ts`);
+    const interfacePaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/interfaces/*.ts`);
+    const unionPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/unions/*.ts`);
+    const typePaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/types/*.ts`);
 
     const getQueryResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
       const type = 'Query';
@@ -215,10 +246,6 @@ export class GraphqlServer {
       return obj;
     };
 
-    if (!resolvers.Query && !resolvers.Mutation && !resolvers.Subscription) {
-      throw new Error('At least one Query, Mutation or Subscription resolver is required.');
-    }
-
     resolvers = await getTypeResolvers(customScalarPaths, resolvers);
     resolvers = await getTypeResolvers(interfacePaths, resolvers);
     resolvers = await getTypeResolvers(unionPaths, resolvers);
@@ -226,6 +253,10 @@ export class GraphqlServer {
     resolvers = await getQueryResolvers(queryPaths, resolvers);
     resolvers = await getMutationResolvers(mutationPaths, resolvers);
     resolvers = await getSubscriptionResolvers(subscriptionPaths, resolvers);
+
+    if (!resolvers.Query && !resolvers.Mutation && !resolvers.Subscription) {
+      throw new Error('At least one Query, Mutation or Subscription resolver is required.');
+    }
 
     return resolvers;
   }
