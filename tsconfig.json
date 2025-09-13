@@ -9,6 +9,8 @@
     "outDir": "./dist",
     "strictNullChecks": true,
     "esModuleInterop": true,
+    "moduleResolution": "node16",
+    "module": "Node16",
     "baseUrl": "./",
     "paths": {
       "@*": ["./*"],

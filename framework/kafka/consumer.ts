@@ -1,6 +1,7 @@
 // Application imports
 import config from '@config';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
+import { createPubSub } from '@framework/dependencies/pubsub';
 import { createConsumerIdempotency } from '@framework/helpers/consumer-idempotency';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { ConsumerPublish, IConsumer, IKafkaConsumer } from '@framework/interfaces/consumer';
@@ -9,7 +10,7 @@ import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-
 import { createDependencies } from '@shared/dependencies';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logCreator, LogEntry, logLevel, Producer } from 'kafkajs';
 
-// Module imports
+// Module importsconst pubSub = createPubSub(context);
 import path from 'path';
 
 export class KafkaConsumer implements IKafkaConsumer {
@@ -413,7 +414,9 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
 
   await memoryDatabase.connect();
 
-  context = { ...context, memoryDatabase };
+  const pubSub = createPubSub(context);
+
+  context = { ...context, memoryDatabase, pubSub };
 
   const consumer = new KafkaConsumer(context, topics, groupId);
 

@@ -12,6 +12,7 @@ import { glob } from 'glob';
 import { Hono, Context as RequestContext } from 'hono';
 import { createFactory } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
+import { requestId } from 'hono/request-id';
 import { secureHeaders } from 'hono/secure-headers';
 
 class RestServer {
@@ -27,6 +28,7 @@ class RestServer {
     this.app = new Hono();
 
     this.app.use('*', secureHeaders());
+    this.app.use('*', requestId({ headerName: 'X-Request-ID' }));
     this.app.use('*', async (c: RequestContext, next) => {
       const requestLogger = this.context.logger.child({
         requestMethod: c.req.method,
@@ -45,7 +47,7 @@ class RestServer {
   }
 
   public async registerRoutes(): Promise<void> {
-    const routes: Array<string> = await glob(`gateways/${this.context.config.framework.gateway.name}/routes/*.ts`);
+    const routes: Array<string> = await glob(`gateways/${config.framework.gateway.name}/routes/*.ts`);
 
     this.context.logger.info('Registering schemas...');
 
@@ -96,12 +98,13 @@ class RestServer {
   }
 
   public async start(): Promise<ServerType> {
-    const port = this.context.config.framework.gateway.port;
+    const host = config.framework.gateway.host;
+    const port = config.framework.gateway.port;
 
     return (this.server = await new Promise<ServerType>((resolve, reject) => {
       try {
         const server = serve({ fetch: this.app.fetch, port }, () => {
-          this.context.logger.info(`Server listening on port ${port}`);
+          this.context.logger.info(`HTTP Server ready at http://${host}:${port}`);
 
           resolve(server);
         });

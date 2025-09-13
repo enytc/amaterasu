@@ -20,8 +20,14 @@ const env = cleanEnv(process.env, {
   GATEWAY_NAME: str({
     default: 'webhooks',
   }),
+  GATEWAY_HOST: str({
+    default: '0.0.0.0',
+  }),
   GATEWAY_PORT: num({
     default: 8881,
+  }),
+  GATEWAY_CORS_ORIGIN: str({
+    default: '*',
   }),
   // Providers
   TWILIO_ACCOUNT_SID: str(),
@@ -109,9 +115,15 @@ interface KafkaConfig {
   deadLetterSchemaName: string;
 }
 
+interface GatewayCorsConfig {
+  origin: string;
+}
+
 interface GatewayConfig {
   name: string;
+  host: string;
   port: number;
+  cors: GatewayCorsConfig;
 }
 
 interface SentryConfig {
@@ -197,7 +209,9 @@ const configurations: IConfiguration = {
     },
     gateway: {
       name: env.GATEWAY_NAME,
+      host: env.GATEWAY_HOST,
       port: env.GATEWAY_PORT,
+      cors: { origin: env.GATEWAY_CORS_ORIGIN },
     },
     sentry: {
       dsn: env.SENTRY_DSN,

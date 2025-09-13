@@ -24,6 +24,7 @@
         "oxc.oxc-vscode",
         "esbenp.prettier-vscode",
         "christian-kohler.npm-intellisense",
+        "apollographql.vscode-apollo",
         "streetsidesoftware.avro",
         "ms-azuretools.vscode-containers",
         "wayou.vscode-todo-highlight",

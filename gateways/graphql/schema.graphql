@@ -1,0 +1,38 @@
+"""
+Defines a simple "Hello World" query.
+"""
+type Query {
+  """
+  A simple query to test the server.
+  """
+  hello(name: String): String!
+}
+
+"""
+Defines a simple mutation for demonstration.
+"""
+type Mutation {
+  """
+  A simple mutation to broadcast a message.
+  """
+  sendMessage(message: String!): Boolean
+}
+
+"""
+Represents a post that can be created.
+"""
+type Post {
+  id: ID!
+  content: String!
+  author: String!
+}
+
+"""
+Defines subscriptions for real-time updates.
+"""
+type Subscription {
+  """
+  Subscribes to new post creations.
+  """
+  postCreated: Post!
+}
