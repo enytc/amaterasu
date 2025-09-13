@@ -7,6 +7,7 @@ import { ApolloServer } from '@apollo/server';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
 import { ApolloServerPluginInlineTrace } from '@apollo/server/plugin/inlineTrace';
 import { expressMiddleware } from '@as-integrations/express5';
+import { captureException, flushErrors, setupRequestHandler } from '@framework/dependencies/error-reporter';
 import { createPubSub } from '@framework/dependencies/pubsub';
 import { IMutationResolver, IQueryResolver, IResolver, IResolverContext, ISubscriptionResolver } from '@framework/interfaces/graphql';
 import { createPublisher } from '@framework/kafka/consumer';
@@ -34,6 +35,8 @@ export class GraphqlServer {
     this.context = context;
     this.app = express();
     this.httpServer = http.createServer(this.app);
+
+    setupRequestHandler(this.app);
   }
 
   public async start() {
@@ -71,6 +74,10 @@ export class GraphqlServer {
             };
           }
         }
+
+        const errorID = captureException(error);
+
+        this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
 
         return {
           ...formattedError,
@@ -316,6 +323,7 @@ export const createGraphQLServer = async (context: Context): Promise<GraphqlServ
       server.stop();
       publisher.disconnectPublisher();
       await deps.close();
+      await flushErrors();
 
       context.logger.info('GraphQL server shutdown complete');
     } catch (error) {

@@ -23,6 +23,8 @@
     "@hono/node-server": "1.19.2",
     "@kafkajs/confluent-schema-registry": "3.9.0",
     "@react-email/components": "0.5.1",
+    "@sentry/node": "10.11.0",
+    "@sentry/profiling-node": "10.11.0",
     "cors": "2.8.5",
     "envalid": "8.1.0",
     "express": "5.1.0",

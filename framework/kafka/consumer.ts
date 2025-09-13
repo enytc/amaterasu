@@ -1,5 +1,6 @@
 // Application imports
 import config from '@config/configuration';
+import { captureException, flushErrors } from '@framework/dependencies/error-reporter';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
 import { createPubSub } from '@framework/dependencies/pubsub';
 import { createConsumerIdempotency } from '@framework/helpers/consumer-idempotency';
@@ -372,6 +373,10 @@ export class KafkaConsumer implements IKafkaConsumer {
           //
         } catch (error) {
           this.context.logger.error(error, 'Error processing message');
+
+          const errorID = captureException(error);
+
+          this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
         }
       },
     });
@@ -442,6 +447,7 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
       await consumer.disconnectPublisher();
       await memoryDatabase.disconnect();
       await deps.close();
+      await flushErrors();
 
       context.logger.info('Kafka consumer shutdown complete');
     } catch (error) {

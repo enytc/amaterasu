@@ -1,3 +1,8 @@
+// Error Reporting
+import { captureException, initializeErrorReporter } from '@framework/dependencies/error-reporter';
+
+initializeErrorReporter();
+
 // Application imports
 import config from '@config/configuration';
 import { createCronJobRunner } from '@framework/cronjob/runner';
@@ -74,6 +79,8 @@ const main = async () => {
 };
 
 const globalErrorHandler = (error: Error) => {
+  captureException(error);
+
   logger.error(error, 'An error occured in the main entrypoint');
 };
 

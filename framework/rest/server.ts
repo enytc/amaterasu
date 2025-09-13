@@ -7,6 +7,7 @@ import { createPublisher } from '@framework/kafka/consumer';
 import { createDependencies } from '@shared/dependencies';
 
 // Module imports
+import { captureException, flushErrors } from '@framework/dependencies/error-reporter';
 import { serve, ServerType } from '@hono/node-server';
 import { glob } from 'glob';
 import { Hono, Context as RequestContext } from 'hono';
@@ -30,10 +31,21 @@ class RestServer {
     this.app.use('*', secureHeaders());
     this.app.use('*', requestId({ headerName: 'X-Request-ID' }));
     this.app.use('*', async (c: RequestContext, next) => {
+      if (c.req.path === '/favicon.ico') {
+        return await next();
+      }
+
+      if (config.environment.isProd) {
+        if (c.req.path === '/healthz') {
+          return await next();
+        }
+      }
+
       const requestLogger = this.context.logger.child({
         request_method: c.req.method,
         request_path: c.req.path,
         request_id: c.req.header('X-Request-ID'),
+        status_code: c.res.status,
       });
 
       const start = Date.now();
@@ -73,6 +85,8 @@ class RestServer {
       }
 
       const handlers = factory.createHandlers(...(middlewares as [ReturnType<typeof factory.createMiddleware>]), async (c: RequestContext) => {
+        this.context.logger.info('Received request, calling request handler...');
+
         return await route.handler(this.context, c);
       });
 
@@ -86,11 +100,18 @@ class RestServer {
 
   public configureErrorHandling(): void {
     this.app.onError((err, c) => {
+      this.context.logger.error(err, 'An error occurred while processing the request');
+
       if (err instanceof HTTPException) {
-        return err.getResponse();
+        const response = err.getResponse();
+        const status = response.status as 400 | 500 | 503;
+
+        return c.json({ error: err.message }, status);
       }
 
-      this.context.logger.error(err, 'An error occurred while processing the request');
+      const errorID = captureException(err);
+
+      this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
 
       return c.json({ error: 'Internal Server Error' }, 500);
     });
@@ -176,6 +197,7 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
       await restServer.stop();
       await publisher.disconnectPublisher();
       await memoryDatabase.disconnect();
+      await flushErrors();
 
       context.logger.info('Rest server shutdown complete');
     } catch (error) {

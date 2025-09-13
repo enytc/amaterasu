@@ -1,5 +1,6 @@
 // Application imports
 import config from '@config/configuration';
+import { captureException, createCronJobCheckIn, flushErrors, markCronJobAsFailed, markCronJobAsSuccess, wrapCronJob } from '@framework/dependencies/error-reporter';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { Context } from '@framework/interfaces/context';
 import { ICronJob } from '@framework/interfaces/cronjob';
@@ -10,6 +11,8 @@ import { createDependencies } from '@shared/dependencies';
 import cron, { ScheduledTask, TaskOptions } from 'node-cron';
 import path from 'path';
 
+const cronWithCheckIn = wrapCronJob(cron);
+
 class CronJobRunner {
   private readonly context: Context;
   private jobs: ScheduledTask[] = [];
@@ -19,7 +22,7 @@ class CronJobRunner {
   }
 
   public async schedule(job: ICronJob) {
-    const cronValidation = cron.validate(job.schedule);
+    const cronValidation = cronWithCheckIn.validate(job.schedule);
 
     if (!cronValidation) {
       const errorMessage = `Invalid cron schedule: ${job.schedule}`;
@@ -57,16 +60,26 @@ class CronJobRunner {
 
       this.context.logger.info('Running job...');
 
+      const checkInId = createCronJobCheckIn(job.constructor.name);
+
       try {
         await job.handler({ ...this.context, dataStreaming: publisher });
+
+        markCronJobAsSuccess(job.constructor.name, checkInId);
       } catch (error) {
         this.context.logger.error(error, 'An error occured inside the job');
+
+        markCronJobAsFailed(job.constructor.name, checkInId);
+
+        const errorID = captureException(error);
+
+        this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
       }
 
       this.context.logger.info('Job completed');
     };
 
-    const scheduledJob = cron.schedule(job.schedule, jobHandler, options);
+    const scheduledJob = cronWithCheckIn.schedule(job.schedule, jobHandler, options);
 
     this.jobs.push(scheduledJob);
 
@@ -120,6 +133,7 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
     try {
       cronJobRunner.stopAll();
       await deps.close();
+      await flushErrors();
 
       context.logger.info('CronJob runner shutdown complete');
     } catch (error) {
