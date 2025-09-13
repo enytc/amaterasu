@@ -18,7 +18,7 @@ RUN npm run build
 
 RUN mkdir locales
 
-RUN ./framework/scripts/aggregate-locales.sh
+RUN node ./dist/framework/helpers/aggregate-locales.js
 
 #### Production image ####
 

@@ -1,4 +1,5 @@
 // Application imports
+import { createI18n } from '@framework/dependencies/i18n';
 import { Context } from '@framework/interfaces/context';
 
 export class Dependencies {
@@ -11,9 +12,11 @@ export class Dependencies {
   public async load(): Promise<Context> {
     this.context.logger.debug('Loading dependencies...');
 
+    const i18n = createI18n(this.context);
+
     this.context.logger.info('Dependencies loaded');
 
-    return { ...this.context };
+    return { ...this.context, i18n };
   }
 
   public async close(): Promise<void> {

@@ -167,7 +167,7 @@ export class GraphqlServer {
   }
 
   public async getResolvers() {
-    var resolvers: Record<string, any> = {};
+    let resolvers: Record<string, any> = {};
 
     const queryPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/queries/*.ts`);
     const mutationPaths = await glob(`${process.cwd()}/gateways/${config.framework.gateway.name}/mutations/*.ts`);
@@ -271,8 +271,13 @@ export class GraphqlServer {
   public getRequestContext() {
     return async ({ req }: { req: express.Request }) => {
       const token = req.headers.authorization || '';
+      const locale = req.headers['accept-language'] || '';
 
       const user = await this.authenticate(token);
+
+      if (locale) {
+        this.context.i18n?.setLocale(locale);
+      }
 
       return { context: this.context, token, user };
     };
@@ -280,7 +285,8 @@ export class GraphqlServer {
 
   public getSubscriptionContext() {
     return async (ctx: any) => {
-      const token = ctx.connectionParams?.authorization as string | undefined;
+      const token = ctx.connectionParams?.authorization as string | '';
+      const locale = ctx.connectionParams?.accept_language as string | '';
 
       const user = await this.authenticate(token);
 
@@ -288,11 +294,15 @@ export class GraphqlServer {
         this.context.logger.warn('WebSocket connection without authorization token.');
       }
 
+      if (locale) {
+        this.context.i18n?.setLocale(locale);
+      }
+
       return { context: this.context, token, user };
     };
   }
 
-  public async authenticate(token: string | undefined) {
+  public async authenticate(token: string) {
     if (token) {
       return { isAuthenticated: true, username: 'placeholderUser' };
     }

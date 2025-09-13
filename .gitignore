@@ -140,7 +140,7 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 # Locales
-.locales
+locales
 
 # Keys
 *.p8

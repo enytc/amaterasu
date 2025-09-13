@@ -11,6 +11,7 @@ docker_build('amaterasu-image', '.',
     sync('./framework', '/usr/src/app/framework'),
     sync('./tsconfig.json', '/usr/src/app/tsconfig.json'),
     sync('./index.ts', '/usr/src/app/index.ts'),
+    run("npm run aggregate:locales"),
     run("echo 'You ran a live_update!'")
   ]
 )

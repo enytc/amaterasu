@@ -222,6 +222,10 @@ export class KafkaConsumer implements IKafkaConsumer {
           this.context.logger.debug({ payload: decodedMessage.message.value }, 'Received message value');
           this.context.logger.debug({ metadata }, 'Received metadata');
 
+          if (metadata.accept_language) {
+            this.context.i18n?.setLocale(metadata.accept_language);
+          }
+
           //
           // Consumer Idempotency
           //

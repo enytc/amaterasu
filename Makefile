@@ -1,4 +1,4 @@
-.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails info
+.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails aggregate-locales info
 
 # Variables
 APP_NAME := amaterasu
@@ -46,6 +46,9 @@ dev-emails: ## Start emails dev server
 
 expor-emails: ## Export emails
 	@npm run export:emails
+
+aggregate-locales: ## Aggregate locales
+	@npm run aggregate:locales
 
 env: ## Run development environment
 	@tilt up

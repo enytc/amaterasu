@@ -11,6 +11,8 @@ RUN apt-get install -y --no-install-recommends tzdata tini coreutils
 
 COPY package*.json /usr/src/app/
 
+ENV NODE_ENV $NODE_ENV
+
 RUN npm install -g npm@latest
 
 RUN npm install
@@ -19,11 +21,7 @@ COPY . .
 
 RUN mkdir locales
 
-RUN ./framework/scripts/aggregate-locales.sh
-
-USER root
-
-ENV NODE_ENV $NODE_ENV
+RUN npx tsx ./framework/helpers/aggregate-locales.ts | npx pino-pretty
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
