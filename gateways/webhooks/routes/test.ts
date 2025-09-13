@@ -11,7 +11,7 @@ export default class TestRoute implements IRoute {
   public readonly useMiddlewares: Array<string> = ['gateways/webhooks/middlewares/test'];
   public readonly useSchemas: Array<string> = ['domains.communications.email.schemas.sender'];
 
-  public async handler(context: Context, requestContext: RequestContext): Promise<Response> {
+  public async handler(_context: Context, requestContext: RequestContext): Promise<Response> {
     return requestContext.json({ message: 'Hello from TestRoute!' });
   }
 }

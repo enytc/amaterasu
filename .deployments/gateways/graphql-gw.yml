@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: graphql-gw
+spec:
+  selector:
+    app: graphql-gw
+  ports:
+    - name: http
+      port: 8882
+      targetPort: 8882
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: graphql-gw
+  name: graphql-gw
+spec:
+  selector:
+    matchLabels:
+      app: graphql-gw
+  template:
+    metadata:
+      labels:
+        app: graphql-gw
+    spec:
+      containers:
+        - name: amaterasu-graphql-gw
+          image: 'amaterasu-image'
+          ports:
+            - containerPort: 8882
+          env:
+            - name: SERVICE_TYPE
+              value: 'graphql'
+            - name: SERVICE_NAME
+              value: 'gateways.graphql'
+            - name: GATEWAY_NAME
+              value: 'graphql'
+            - name: GATEWAY_PORT
+              value: '8882'
+          envFrom:
+            - configMapRef:
+                name: amaterasu
+      terminationGracePeriodSeconds: 30

@@ -167,7 +167,7 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
   restServer.configureErrorHandling();
 
   const gracefulShutdown = async () => {
-    context.logger.info('Shutting down rest server gracefully...');
+    context.logger.info('Shutting down Rest server gracefully...');
 
     try {
       await restServer.stop();
@@ -176,7 +176,7 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
 
       context.logger.info('Rest server shutdown complete');
     } catch (error) {
-      context.logger.error(error, 'Error while stopping rest server');
+      context.logger.error(error, 'Error while stopping Rest server');
     }
 
     process.exit(0);

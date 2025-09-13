@@ -8,13 +8,16 @@ import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHt
 import { ApolloServerPluginInlineTrace } from '@apollo/server/plugin/inlineTrace';
 import { expressMiddleware } from '@as-integrations/express5';
 import { createPubSub } from '@framework/dependencies/pubsub';
-import { IResolverContext } from '@framework/interfaces/graphql';
+import { IMutationResolver, IQueryResolver, IResolver, IResolverContext, ISubscriptionResolver } from '@framework/interfaces/graphql';
+import { createPublisher } from '@framework/kafka/consumer';
 import { makeExecutableSchema } from '@graphql-tools/schema';
+import { createDependencies } from '@shared/dependencies';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import { glob } from 'glob';
+import { withFilter } from 'graphql-subscriptions';
 import { useServer } from 'graphql-ws/use/ws';
 import http from 'http';
 import path from 'path';
@@ -117,8 +120,16 @@ export class GraphqlServer {
     });
   }
 
+  public async registerSchemas(schemas: Array<string>) {
+    this.context.logger.info('Registering schemas...');
+
+    await this.context.dataStreaming?.registerSchemas(schemas);
+
+    this.context.logger.info('Schemas registered');
+  }
+
   public async getResolvers() {
-    const resolvers = {};
+    var resolvers: Record<string, any> = {};
 
     const queryPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'queries', '*.ts'));
     const mutationPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'mutations', '*.ts'));
@@ -128,30 +139,95 @@ export class GraphqlServer {
     const unionPaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'unions', '*.ts'));
     const typePaths = await glob(path.join(process.cwd(), 'gateways', config.framework.gateway.name, 'types', '*.ts'));
 
-    return {
-      Query: {
-        hello: (_: any, { name }: { name?: string }, context: any) => {
-          if (!context.user?.isAuthenticated) {
-            throw new Error('Unauthorized');
-          }
-          return `Hello ${name || 'world'}, ${context.user.username}!`;
-        },
-      },
-      Mutation: {
-        sendMessage: async (_: any, { message }: { message: string }, context: any) => {
-          if (!context.user?.isAuthenticated) {
-            throw new Error('Unauthorized');
-          }
-          //await this.context.pubSub.publish('POST_CREATED', { postCreated: post });
-          return true;
-        },
-      },
-      Subscription: {
-        postCreated: {
-          subscribe: () => {},
-        },
-      },
+    const getQueryResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
+      const type = 'Query';
+
+      obj[type] = {};
+
+      for (const p of paths) {
+        const Resolver = await import(p);
+        const resolverInstance: IQueryResolver = new Resolver.default();
+
+        await this.registerSchemas(resolverInstance.useSchemas);
+
+        obj[type][resolverInstance.name] = resolverInstance.resolve;
+      }
+
+      if (Object.keys(obj[type]).length === 0) {
+        delete obj[type];
+      }
+
+      return obj;
     };
+
+    const getMutationResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
+      const type = 'Mutation';
+
+      obj[type] = {};
+
+      for (const p of paths) {
+        const Resolver = await import(p);
+        const resolverInstance: IMutationResolver = new Resolver.default();
+
+        await this.registerSchemas(resolverInstance.useSchemas);
+
+        obj[type][resolverInstance.name] = resolverInstance.resolve;
+      }
+
+      if (Object.keys(obj[type]).length === 0) {
+        delete obj[type];
+      }
+
+      return obj;
+    };
+
+    const getSubscriptionResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
+      const type = 'Subscription';
+
+      obj[type] = {};
+
+      for (const p of paths) {
+        const Resolver = await import(p);
+        const resolverInstance: ISubscriptionResolver = new Resolver.default();
+
+        const resolverParams = resolverInstance.useFilter();
+
+        const resolverHandler = withFilter(resolverParams.iterator, resolverParams.filter);
+
+        obj[type][resolverInstance.name] = { subscribe: resolverHandler };
+      }
+
+      if (Object.keys(obj[type]).length === 0) {
+        delete obj[type];
+      }
+
+      return obj;
+    };
+
+    const getTypeResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
+      for (const p of paths) {
+        const Resolver = await import(p);
+        const resolverInstance: IResolver = new Resolver.default();
+
+        obj[resolverInstance.name] = resolverInstance.resolve();
+      }
+
+      return obj;
+    };
+
+    if (!resolvers.Query && !resolvers.Mutation && !resolvers.Subscription) {
+      throw new Error('At least one Query, Mutation or Subscription resolver is required.');
+    }
+
+    resolvers = await getTypeResolvers(customScalarPaths, resolvers);
+    resolvers = await getTypeResolvers(interfacePaths, resolvers);
+    resolvers = await getTypeResolvers(unionPaths, resolvers);
+    resolvers = await getTypeResolvers(typePaths, resolvers);
+    resolvers = await getQueryResolvers(queryPaths, resolvers);
+    resolvers = await getMutationResolvers(mutationPaths, resolvers);
+    resolvers = await getSubscriptionResolvers(subscriptionPaths, resolvers);
+
+    return resolvers;
   }
 
   public getRequestContext() {
@@ -188,11 +264,38 @@ export class GraphqlServer {
 }
 
 export const createGraphQLServer = async (context: Context): Promise<GraphqlServer> => {
+  const deps = createDependencies(context);
+
+  context = await deps.load();
+
   const pubSub = createPubSub(context);
 
-  context = { ...context, pubSub };
+  const publisher = await createPublisher(context);
+
+  await publisher.connectPublisher();
+
+  context = { ...context, dataStreaming: publisher, pubSub };
 
   const server = new GraphqlServer(context);
+
+  const gracefulShutdown = async () => {
+    context.logger.info('Shutting down GraphQL server gracefully...');
+
+    try {
+      server.stop();
+      publisher.disconnectPublisher();
+      await deps.close();
+
+      context.logger.info('GraphQL server shutdown complete');
+    } catch (error) {
+      context.logger.error(error, 'Error while stopping server');
+    }
+
+    process.exit(0);
+  };
+
+  process.on('SIGINT', gracefulShutdown);
+  process.on('SIGTERM', gracefulShutdown);
 
   return server;
 };

@@ -12,28 +12,32 @@ export interface IResolverContext {
   readonly user?: Record<string, any> | null;
 }
 
-interface IResolverParams<ParentType = any, ArgsType = any, ReturnType = any> {
-  (parent: ParentType, args: ArgsType, contextValue: IResolverContext, info: GraphQLResolveInfo): ReturnType | Promise<ReturnType>;
-}
+export type IResolverParams = (parent: any, args: any, contextValue: IResolverContext | undefined, info: any) => any | Promise<any>;
+
+type Params = Parameters<IResolverParams>;
+
+export type IResolverSubscriptionParams = (...args: Params) => AsyncIterator<any> | Promise<AsyncIterator<any>>;
 
 export interface IResolver {
   readonly name: string;
-  resolve(): Promise<void>;
+  resolve(): Promise<any>;
 }
 
 export interface IQueryResolver {
   readonly name: string;
-  resolve: IResolverParams<any, Record<string, any>, any>;
+  readonly useSchemas: Array<string>;
+  resolve: IResolverParams;
 }
 
 export interface IMutationResolver {
   readonly name: string;
-  resolve: IResolverParams<any, Record<string, any>, any>;
+  readonly useSchemas: Array<string>;
+  resolve: IResolverParams;
 }
 
 export interface IFilter {
-  iterator: IResolverParams<any, Record<string, any>, AsyncIterator<string>>;
-  filter(payload: Record<string, any>, variables: Record<string, any>): boolean;
+  iterator: IResolverSubscriptionParams;
+  filter(payload: Record<string, any> | undefined, variables: Record<string, any> | undefined): boolean;
 }
 
 export interface ISubscriptionResolver {

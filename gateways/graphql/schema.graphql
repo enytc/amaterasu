@@ -1,3 +1,7 @@
+type Message {
+  message: String!
+}
+
 """
 Defines a simple "Hello World" query.
 """
@@ -5,7 +9,7 @@ type Query {
   """
   A simple query to test the server.
   """
-  hello(name: String): String!
+  test(): Message
 }
 
 """
@@ -15,16 +19,7 @@ type Mutation {
   """
   A simple mutation to broadcast a message.
   """
-  sendMessage(message: String!): Boolean
-}
-
-"""
-Represents a post that can be created.
-"""
-type Post {
-  id: ID!
-  content: String!
-  author: String!
+  test(): Message
 }
 
 """
@@ -34,5 +29,5 @@ type Subscription {
   """
   Subscribes to new post creations.
   """
-  postCreated: Post!
+  test: Message
 }

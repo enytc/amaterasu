@@ -115,13 +115,13 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
   await cronJobRunner.schedule(cronJob);
 
   const gracefulShutdown = async () => {
-    context.logger.info('Shutting down cron job runner gracefully...');
+    context.logger.info('Shutting down CronJob runner gracefully...');
 
     try {
       cronJobRunner.stopAll();
       await deps.close();
 
-      context.logger.info('Cron job runner shutdown complete');
+      context.logger.info('CronJob runner shutdown complete');
     } catch (error) {
       context.logger.error(error, 'Error while stopping jobs');
     }

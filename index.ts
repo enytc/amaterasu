@@ -1,6 +1,7 @@
 // Application imports
 import config from '@config';
 import { createCronJobRunner } from '@framework/cronjob/runner';
+import { createGraphQLServer } from '@framework/graphql/server';
 import { Context } from '@framework/interfaces/context';
 import { createConsumer } from '@framework/kafka/consumer';
 import { createRestServer } from '@framework/rest/server';
@@ -30,6 +31,12 @@ const restGatewayInitializer = async (context: Context) => {
   await server.start();
 };
 
+const graphqlGatewayInitializer = async (context: Context) => {
+  const server = await createGraphQLServer(context);
+
+  await server.start();
+};
+
 const main = async () => {
   const serviceType = config.framework.service.type;
   const serviceName = config.framework.service.name;
@@ -55,6 +62,10 @@ const main = async () => {
 
     case 'rest':
       await restGatewayInitializer(context);
+      break;
+
+    case 'graphql':
+      await graphqlGatewayInitializer(context);
       break;
 
     default:
