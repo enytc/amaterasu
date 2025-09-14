@@ -26,6 +26,7 @@
         "christian-kohler.npm-intellisense",
         "apollographql.vscode-apollo",
         "streetsidesoftware.avro",
+        "Prisma.prisma",
         "ms-azuretools.vscode-containers",
         "wayou.vscode-todo-highlight",
         "mutantdino.resourcemonitor"

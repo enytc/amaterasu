@@ -148,3 +148,5 @@ locales
 
 # General
 .DS_Store
+
+prisma/schema.prisma
