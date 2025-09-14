@@ -73,6 +73,9 @@
     "typescript.tsserver.maxTsServerMemory": 4096,
     "typescript.updateImportsOnFileMove.enabled": "always",
     "typescript.tsdk": "Root/node_modules/typescript/lib",
+    "[prisma]": {
+      "editor.defaultFormatter": "Prisma.prisma",
+    },
     "[shellscript]": {
       "editor.tabSize": 4,
       "editor.formatOnSave": true,

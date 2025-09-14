@@ -2,6 +2,14 @@ type Message {
   message: String!
 }
 
+type User {
+  id: ID!
+}
+
+type Test {
+  users: [User]!
+}
+
 """
 Defines a simple "Hello World" query.
 """
@@ -9,7 +17,7 @@ type Query {
   """
   A simple query to test the server.
   """
-  test: Message
+  test: Test
 }
 
 """

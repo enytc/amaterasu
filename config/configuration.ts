@@ -108,8 +108,6 @@ interface RedisConfig {
 
 interface CockroachdbConfig {
   url: string;
-  logging: boolean;
-  timeTravelQueries: boolean;
 }
 
 interface KafkaConfig {
@@ -208,8 +206,6 @@ const configurations: IConfiguration = {
     },
     cockroachdb: {
       url: env.DATABASE_URL,
-      logging: false,
-      timeTravelQueries: false,
     },
     kafka: {
       url: env.KAFKA_URL,

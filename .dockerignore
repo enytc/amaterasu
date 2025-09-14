@@ -14,4 +14,4 @@
 !package-lock.json
 !index.ts
 !tsconfig.json
-!datasource.prisma
+!base.prisma

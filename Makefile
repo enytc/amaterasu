@@ -1,4 +1,4 @@
-.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails aggregate-models info
+.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails aggregate-models prisma-generate prisma-migrate info
 
 # Variables
 APP_NAME := amaterasu
@@ -52,6 +52,12 @@ aggregate-locales: ## Aggregate locales
 
 aggregate-models: ## Aggregate models
 	@npm run aggregate:models
+
+prisma-generate: ## Generate prisma client
+	@npm run prisma:generate
+
+prisma-migrate: ## Generate migrations
+	@npm run prisma:migrate
 
 env: ## Run development environment
 	@tilt up

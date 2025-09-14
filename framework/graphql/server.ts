@@ -60,7 +60,6 @@ export class GraphqlServer {
 
     this.apolloServer = new ApolloServer<IResolverContext>({
       schema,
-      status400ForVariableCoercionErrors: true,
       formatError: (formattedError, error) => {
         this.context.logger.error(error, 'An error has occurred in the graphql server');
 
