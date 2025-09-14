@@ -1,4 +1,4 @@
-.PHONY: help code setup deps clean-deps build lint fmt count-lines env dev-emails export-emails aggregate-models prisma-generate prisma-migrate info
+.PHONY: help editor setup deps clean-deps build lint fmt count-lines env dev-emails export-emails aggregate-models prisma-generate prisma-migrate info
 
 # Variables
 APP_NAME := amaterasu
@@ -13,7 +13,7 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 # Development
-code: ## Open code editor
+editor: ## Open code editor
 	@code amaterasu.code-workspace
 
 setup: ## Setup development environment

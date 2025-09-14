@@ -39,7 +39,7 @@ Here are some commands that might help you.
 ###### Open Workspace
 
 ```bash
-$ make code
+$ make editor
 ```
 
 ###### Format All Files
