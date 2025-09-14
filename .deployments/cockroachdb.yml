@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb
+  labels:
+    app: cockroachdb
+spec:
+  ports:
+    # The main GRPC port for SQL clients.
+    - name: grpc
+      port: 26257
+      targetPort: 26257
+    # The web UI port.
+    - name: http
+      port: 8081
+      targetPort: 8081
+  selector:
+    app: cockroachdb
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb
+spec:
+  serviceName: 'cockroachdb'
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cockroachdb
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+    spec:
+      containers:
+        - name: cockroachdb
+          image: cockroachdb/cockroach:latest-v23.2
+          ports:
+            - name: grpc
+              containerPort: 26257
+            - name: http
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: '/health'
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: '/health?ready=1'
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 2
+          volumeMounts:
+            - name: datadir
+              mountPath: /cockroach/cockroach-data
+          command:
+            - cockroach
+            - start-single-node
+            - --insecure
+            - --listen-addr=0.0.0.0
+            - --http-addr=0.0.0.0:8081
+            - --store=/cockroach/cockroach-data
+  volumeClaimTemplates:
+    - metadata:
+        name: datadir
+      spec:
+        accessModes:
+          - 'ReadWriteOnce'
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,6 +1,7 @@
 // Application imports
 import { IConfiguration } from '@config/configuration';
 import { IKafkaConsumer } from '@framework/interfaces/consumer';
+import { IDatabase } from '@framework/interfaces/database';
 import { IInternationalization } from '@framework/interfaces/i18n';
 import { IMemoryDatabase } from '@framework/interfaces/memory';
 
@@ -14,6 +15,7 @@ export type Context = {
 
   // Optional dependencies
   i18n?: IInternationalization;
+  database?: IDatabase;
   memoryDatabase?: IMemoryDatabase;
   dataStreaming?: IKafkaConsumer;
   pubSub?: RedisPubSub;

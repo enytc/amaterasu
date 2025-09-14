@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "lib": ["ES2024"],
     "composite": false,
     "jsx": "react-jsx",
     "types": [],
@@ -9,9 +10,12 @@
     "outDir": "./dist",
     "strictNullChecks": true,
     "esModuleInterop": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "sourceMap": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "target": "esnext",
+    "target": "es2017",
     "baseUrl": "./",
     "paths": {
       "@*": ["*"],

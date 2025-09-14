@@ -20,11 +20,7 @@ export default class ArchiveConsumerEventsCronJob implements ICronJob {
     const topic = 'communications-email';
     const schemaName = this.useSchemas[0];
 
-    if (!context.dataStreaming) {
-      throw new Error('Data streaming is not available in the context.');
-    }
-
-    await context.dataStreaming.publish({
+    await context.dataStreaming?.publish({
       topic: topic,
       schemaName: schemaName,
       payload: {

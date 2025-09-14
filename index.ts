@@ -1,3 +1,6 @@
+// TypeORM
+import 'reflect-metadata';
+
 // Error Reporting
 import { captureException, initializeErrorReporter } from '@framework/dependencies/error-reporter';
 

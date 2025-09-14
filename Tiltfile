@@ -44,6 +44,9 @@ secret_create_generic('amaterasu-apns', from_file='auth_key.p8=./auth_key_develo
 #
 ####
 
+k8s_yaml('.deployments/cockroachdb.yml')
+k8s_resource('cockroachdb', port_forwards=[26257, 8081], labels=['dependencies'])
+
 k8s_yaml('.deployments/dragonfly.yml')
 k8s_resource('dragonfly', port_forwards=6379, labels=['dependencies'])
 

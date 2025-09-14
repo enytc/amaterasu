@@ -316,6 +316,8 @@ export const createGraphQLServer = async (context: Context): Promise<GraphqlServ
 
   context = await deps.load();
 
+  await context.database?.connect();
+
   const pubSub = createPubSub(context);
 
   const publisher = await createPublisher(context);

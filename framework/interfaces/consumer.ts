@@ -35,8 +35,6 @@ export type ConsumerPublish = {
 
 export interface IConsumer {
   readonly topic: string;
-  readonly requireDatabase: boolean;
-  readonly requirePubSub: boolean;
   readonly useSchemas: Array<string>;
   processMessage: (context: Context, payload: ConsumerPayload) => Promise<ConsumerResponse>;
 }

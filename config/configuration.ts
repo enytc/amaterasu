@@ -13,6 +13,7 @@ const env = cleanEnv(process.env, {
   // Dependencies
   SENTRY_DSN: str(),
   REDIS_URL: str(),
+  DATABASE_URL: str(),
   KAFKA_URL: str(),
   KAFKA_SCHEMA_REGISTRY_URL: str(),
   I18N_DEFAULT_LOCALE: str(),
@@ -105,6 +106,12 @@ interface RedisConfig {
   cache: string;
 }
 
+interface CockroachdbConfig {
+  url: string;
+  logging: boolean;
+  timeTravelQueries: boolean;
+}
+
 interface KafkaConfig {
   url: string;
   schemaRegistryUrl: string;
@@ -137,6 +144,7 @@ interface I18nConfig {
 interface FrameworkConfig {
   service: ServiceConfig;
   redis: RedisConfig;
+  cockroachdb: CockroachdbConfig;
   kafka: KafkaConfig;
   gateway: GatewayConfig;
   sentry: SentryConfig;
@@ -197,6 +205,11 @@ const configurations: IConfiguration = {
       tokens: `${env.REDIS_URL}/2`,
       audit: `${env.REDIS_URL}/3`,
       cache: `${env.REDIS_URL}/4`,
+    },
+    cockroachdb: {
+      url: env.DATABASE_URL,
+      logging: false,
+      timeTravelQueries: false,
     },
     kafka: {
       url: env.KAFKA_URL,

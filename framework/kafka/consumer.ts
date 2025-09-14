@@ -11,7 +11,7 @@ import { avdlToAVSCAsync, SchemaRegistry, SchemaType } from '@kafkajs/confluent-
 import { createDependencies } from '@shared/dependencies';
 import { Consumer, ConsumerSubscribeTopics, Kafka, logCreator, LogEntry, logLevel, Producer } from 'kafkajs';
 
-// Module importsconst pubSub = createPubSub(context);
+// Module imports
 import path from 'path';
 
 export class KafkaConsumer implements IKafkaConsumer {
@@ -418,6 +418,8 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
   const deps = createDependencies(context);
 
   context = await deps.load();
+
+  await context.database?.connect();
 
   const memoryDatabase = createMemoryDatabase(context, config.framework.redis.audit);
 
