@@ -58,11 +58,11 @@
   "devDependencies": {
     "@react-email/preview-server": "4.2.0",
     "@types/accept-language-parser": "1.5.8",
-    "@types/node": "24.3.3",
     "@types/cors": "2.8.19",
     "@types/express": "5.0.3",
     "@types/express-request-id": "1.4.3",
     "@types/i18n": "0.13.12",
+    "@types/node": "24.3.3",
     "@types/node-cron": "3.0.11",
     "@types/react": "19.0.1",
     "@types/react-dom": "19.0.1",
@@ -71,10 +71,12 @@
     "glob": "11.0.3",
     "husky": "9.1.7",
     "lint-staged": "16.1.6",
+    "nodemon": "3.1.10",
     "oxlint": "1.14.0",
     "prettier": "3.6.2",
     "react-email": "4.2.8",
     "ts-node": "10.9.2",
+    "tsconfig-paths": "4.2.0",
     "tsx": "4.20.5",
     "typescript": "5.9.2"
   }

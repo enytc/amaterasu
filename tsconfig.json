@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "lib": ["ES2024"],
+    "lib": ["ESNext"],
     "composite": false,
     "jsx": "react-jsx",
     "types": [],
@@ -15,7 +15,7 @@
     "sourceMap": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "target": "es2017",
+    "target": "esnext",
     "baseUrl": "./",
     "paths": {
       "@*": ["*"],
