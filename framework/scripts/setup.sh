@@ -24,6 +24,18 @@ if ! test -f public_key_development.pem; then
   openssl ec -in private_key_development.pem -pubout -out public_key_development.pem
 fi
 
+echo 'Setting up prisma database...'
+
+npx dotenv -e .env.local -- npx prisma migrate reset
+
+echo 'Prisma setup completed'
+
+touch ./prisma/schema.prisma
+
+npm run aggregate:locales
+
+npm run aggregate:models
+
 echo "Creating namespace..."
 
 kubectl create namespace amaterasu
