@@ -12,7 +12,7 @@ COPY package*.json /usr/src/app/
 
 RUN mkdir ./prisma && touch ./prisma/schema.prisma
 
-RUN npm ci
+RUN npm ci --omit=dev
 
 COPY . .
 
