@@ -7,8 +7,10 @@
     "ghcr.io/devcontainers/features/common-utils:2": {
       "installZsh": true,
       "installOhMyZsh": true,
-      "upgradePackages": true
-    }
+      "upgradePackages": true,
+    },
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
   },
   "customizations": {
     "vscode": {
@@ -31,26 +33,63 @@
         "ms-azuretools.vscode-containers",
         "GitHub.vscode-github-actions",
         "wayou.vscode-todo-highlight",
-        "mutantdino.resourcemonitor"
+        "mutantdino.resourcemonitor",
       ],
       "settings": {
         "extensions.ignoreRecommendations": true,
         "terminal.integrated.defaultProfile.linux": "zsh",
         "terminal.integrated.profiles.linux": {
           "zsh": {
-            "path": "/usr/bin/zsh"
-          }
-        }
-      }
-    }
+            "path": "/usr/bin/zsh",
+          },
+        },
+      },
+    },
+    "zed": {
+      "extensions": [
+        "git-firefly",
+        "dockerfile",
+        "make",
+        "terraform",
+        "prisma",
+        "proto",
+        "graphql",
+        "comment",
+        "github-actions",
+        "apache-avro",
+        "editorconfig",
+        "codeowners",
+        "html",
+        "css",
+        "json",
+      ],
+      "settings": {
+        "autosave": "on_focus_change",
+        "terminal": {
+          "shell": {
+            "program": "zsh",
+          },
+        },
+        "languages": {
+          "TypeScript": {
+            "formatter": {
+              "external": {
+                "command": "npx prettier",
+                "arguments": ["--stdin-filepath", "{buffer_path}"],
+              },
+            },
+          },
+        },
+      },
+    },
   },
   "forwardPorts": [],
   "postCreateCommand": "git config --global --add safe.directory /workspaces/amaterasu && ./framework/scripts/dev-setup.sh",
   "remoteUser": "root",
   "containerEnv": {
     "SHELL": "/usr/bin/zsh",
-    "NODE_ENV": "development"
+    "NODE_ENV": "development",
   },
   "onCreateCommand": "echo 'Container created! Node version:' && node --version",
-  "postStartCommand": "echo 'Welcome to your Node development environment! 🚀' && node --version"
+  "postStartCommand": "echo 'Welcome to your Amaterasu Node development environment! 🚀' && node --version",
 }
