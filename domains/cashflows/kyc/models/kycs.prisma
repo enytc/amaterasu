@@ -1,0 +1,51 @@
+/**
+ * KYCStatus Enum
+ * 
+ * Defines the possible states of the KYC process.
+ */
+enum KYCStatus {
+  // Session created, user hasn’t opened the link.
+  NOT_STARTED
+  // User is actively completing verification.
+  IN_PROGRESS
+  // All checks passed — identity verified.
+  APPROVED
+  // One or more checks failed.
+  DECLINED
+  // Flagged for manual compliance review.
+  IN_REVIEW
+  // User asked to redo specific steps.
+  RESUBMITTED
+  // Session timed out before user opened the link.
+  EXPIRED
+  // User started but didn’t finish in time.
+  ABANDONED
+  // Previously approved session exceeded KYC expiration.
+  KYC_EXPIRED
+}
+
+/**
+ * KYCs Model
+ *
+ * This model stores the KYC status and identifiers for each user.
+ */
+model KYCs {
+  // Unique identifier for the KYC record.
+  id                        String    @id @default(uuid())
+  // The unique identifier of the user in our system.
+  userId                    String    @unique
+  // The unique KYC link identifier (Provider response 'sessionId').
+  sessionId                 String?   @unique
+  // The unique customer identifier assigned by the payment provider.
+  paymentProviderCustomerId String?   @unique
+  // The current status of the KYC process.
+  kycStatus                 KYCStatus @default(NOT_STARTED)
+  // The URL for the user to accept the Terms of Service.
+  tosLink                   String?
+  // The unique identifier for the signed agreement.
+  signedAgreementId         String?
+  // Timestamp when this KYC record was created.
+  createdAt                 DateTime  @default(now())
+  // Timestamp when this KYC record was last updated.
+  updatedAt                 DateTime  @updatedAt
+}

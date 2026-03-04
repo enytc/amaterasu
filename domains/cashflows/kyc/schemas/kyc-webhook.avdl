@@ -1,0 +1,14 @@
+@namespace("com.enytc.amaterasu.cashflows.kyc.v1")
+protocol Webhook {
+  record Webhook {
+    string session_id;
+    string status;
+    string webhook_type;
+    long created_at;
+    long timestamp;
+    string workflow_id;
+    union { null, string } vendor_data = null;
+    union { null, string } metadata = null;
+    union { null, string } decision = null;
+  }
+}

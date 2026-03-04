@@ -1,0 +1,12 @@
+enum WalletGroupType {
+  ACCOUNT
+  VAULT
+}
+
+model WalletGroups {
+  id            String          @id @default(uuid())
+  walletGroupId String          @unique
+  type          WalletGroupType
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+}

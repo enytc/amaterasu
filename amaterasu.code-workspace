@@ -1,0 +1,99 @@
+{
+  "folders": [
+    {
+      "name": "Root",
+      "path": ".",
+    },
+    {
+      "name": "Configuration",
+      "path": "./config",
+    },
+    {
+      "name": "Gateways",
+      "path": "./gateways",
+    },
+    {
+      "name": "Domains",
+      "path": "./domains",
+    },
+    {
+      "name": "Shared",
+      "path": "./shared",
+    },
+    {
+      "name": "Scripts",
+      "path": "./framework/scripts",
+    },
+    {
+      "name": "Framework",
+      "path": "./framework",
+    },
+  ],
+  "settings": {
+    "window.zoomLevel": 0,
+    "files.autoSave": "afterDelay",
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnPaste": true,
+    "editor.formatOnSave": true,
+    "editor.rulers": [188],
+    "editor.wordWrap": "wordWrapColumn",
+    "editor.wordWrapColumn": 188,
+    "editor.guides.indentation": true,
+    "editor.renderWhitespace": "all",
+    "editor.insertSpaces": true,
+    "editor.tabSize": 2,
+    "workbench.tree.indent": 20,
+    "git.autofetch": true,
+    "git.enableSmartCommit": true,
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/.git/**": true,
+      "**/dist/**": true,
+    },
+    "search.exclude": {
+      "**/node_modules": true,
+    },
+    "files.watcherExclude": {
+      "**/node_modules": true,
+      "**/.git/**": true,
+      "**/dist/**": true,
+    },
+    "[typescript]": {
+      "editor.codeActionsOnSave": {
+        "source.organizeImports": "explicit",
+        "source.fixAll": "explicit",
+      },
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "typescript.tsserver.maxTsServerMemory": 4096,
+    "typescript.updateImportsOnFileMove.enabled": "always",
+    "typescript.tsdk": "Root/node_modules/typescript/lib",
+    "[prisma]": {
+      "editor.defaultFormatter": "Prisma.prisma",
+    },
+    "[shellscript]": {
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "[dockerfile]": {
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "[ignore]": {
+      "editor.tabSize": 4,
+      "editor.formatOnSave": true,
+      "editor.formatOnPaste": true,
+    },
+    "shellformat.path": "/usr/bin/shfmt",
+    "[makefile]": {
+      "editor.insertSpaces": false,
+      "editor.detectIndentation": false,
+      "editor.tabSize": 4,
+    },
+    "makefile.configureOnOpen": false,
+    "oxc.enable": true,
+  },
+}

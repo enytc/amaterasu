@@ -1,0 +1,21 @@
+enum Platform {
+  IOS
+  ANDROID
+}
+
+model Devices {
+  id              String   @id @default(uuid())
+  userId          String
+  deviceId        String
+  deviceModel     String
+  deviceOSVersion String
+  platform        Platform
+  pushToken       String
+  location        String
+  lastUsedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([deviceId, userId])
+  @@index([userId])
+}

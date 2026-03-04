@@ -1,0 +1,306 @@
+// Module imports
+import { cleanEnv, num, str } from 'envalid';
+
+/**
+ * ============================================================================
+ * AMATERASU GLOBAL CONFIGURATION
+ * ============================================================================
+ * This file serves as the single source of truth for all global, non-domain-
+ * specific environment variables. It strictly validates incoming variables
+ * using 'envalid' to ensure the application fails fast on misconfiguration.
+ *
+ * Domains handle their own specific secrets via lazy-loaded configurations.
+ * ============================================================================
+ */
+
+const env = cleanEnv(process.env, {
+  // --------------------------------------------------------------------------
+  // Core: Environment & Identity
+  // --------------------------------------------------------------------------
+  // The execution environment
+  NODE_ENV: str({ choices: ['development', 'test', 'staging', 'production'] }),
+  // The Kubernetes namespace (e.g., amaterasu, staging)
+  NAMESPACE: str(),
+  // The execution mode of the current process
+  SERVICE_TYPE: str({
+    choices: ['graphql', 'rest', 'grpc', 'consumer', 'cronjob', 'task'],
+  }),
+  // The dot-notation name of the service (e.g., domains.portfolio.wallets.services.wallet)
+  SERVICE_NAME: str(),
+  // Global timeout for long-running operations in ms
+  GLOBAL_TIMEOUT: num(),
+
+  // --------------------------------------------------------------------------
+  // Core: Networking
+  // --------------------------------------------------------------------------
+  // Unified networking config used by all active servers (GraphQL, REST, gRPC)
+  // The interface IP to bind to
+  HOST: str({ default: '0.0.0.0' }),
+  // The primary port the service listens on
+  PORT: num(),
+
+  // Specific to the Edge API Gateways (REST/GraphQL)
+  // Identifier for the specific API Gateway running
+  GATEWAY_NAME: str({
+    choices: ['graphql', 'webhooks', 'unknown'],
+    default: 'unknown', // Providing default for non-gateway contexts
+  }),
+  // CORS allowed origins
+  GATEWAY_CORS_ORIGIN: str({
+    default: '*',
+  }),
+
+  // --------------------------------------------------------------------------
+  // Observability & Telemetry
+  // --------------------------------------------------------------------------
+  LOG_LEVEL: str({
+    choices: ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'],
+    default: 'info',
+  }),
+  // Sentry endpoint for error reporting
+  SENTRY_DSN: str(),
+
+  // --------------------------------------------------------------------------
+  // Data Infrastructure & Streaming
+  // --------------------------------------------------------------------------
+  // CockroachDB/PostgreSQL connection string
+  DATABASE_URL: str(),
+  // Base Redis/Dragonfly connection string
+  REDIS_URL: str(),
+  // Kafka broker endpoints (comma separated)
+  KAFKA_URL: str(),
+  // Confluent Schema Registry endpoint
+  KAFKA_SCHEMA_REGISTRY_URL: str(),
+
+  // --------------------------------------------------------------------------
+  // External Provider Interfaces (Adapters)
+  // --------------------------------------------------------------------------
+  WALLET_PROVIDER: str({
+    choices: ['wallet-mock', 'magic'],
+    default: 'wallet-mock',
+  }),
+  PAYMENT_RAILS_PROVIDER: str({
+    choices: ['bridge'],
+    default: 'bridge',
+  }),
+  IDENTITY_PROVIDER: str({
+    choices: ['didit'],
+    default: 'didit',
+  }),
+  KMS_PROVIDER: str({
+    choices: ['doppler', 'kms-mock'],
+    default: 'kms-mock',
+  }),
+
+  // --------------------------------------------------------------------------
+  // External Provider Secrets & Configs
+  // --------------------------------------------------------------------------
+  RESEND_FROM_EMAIL: str(),
+  RESEND_API_KEY: str(),
+  APP_STORE_TEAM_ID: str(),
+  APP_STORE_BUNDLE_ID: str(),
+  APP_STORE_ENVIRONMENT: str(),
+
+  // --------------------------------------------------------------------------
+  // Business Logic Defaults
+  // --------------------------------------------------------------------------
+  I18N_DEFAULT_LOCALE: str({ default: 'pt' }),
+  VAULT_MIN_PERIOD: num({ default: 5 }),
+  VAULT_MAX_PERIOD: num({ default: 10 }),
+  MAINNET_CHAIN_ID: num({
+    default: 1,
+  }),
+  TESTNET_CHAIN_ID: num({
+    default: 11155111, // Sepolia
+  }),
+});
+
+/**
+ * ============================================================================
+ * INTERFACES
+ * ============================================================================
+ * Strongly typed definitions for the structured configuration object below.
+ */
+
+interface CoreConfig {
+  namespace: string;
+  environment: {
+    name: string;
+    timeout: number;
+    isProd: boolean;
+    isStag: boolean;
+    isTest: boolean;
+    isDev: boolean;
+  };
+  service: {
+    type: string;
+    name: string;
+  };
+  network: {
+    host: string;
+    port: number;
+  };
+}
+
+interface ObservabilityConfig {
+  logger: { level: string };
+  sentry: { dsn: string };
+}
+
+interface DataConfig {
+  database: { url: string };
+  redis: {
+    webhooks: string;
+    subscriptions: string;
+    tokens: string;
+    audit: string;
+    cache: string;
+    rateLimit: string;
+    cronjobs: string;
+  };
+  kafka: {
+    url: string;
+    schemaRegistryUrl: string;
+    requestTimeout: number;
+    connectionTimeout: number;
+    enforceRequestTimeout: boolean;
+    deadLetterTopic: string;
+    deadLetterSchemaName: string;
+  };
+}
+
+interface ExternalProvidersConfig {
+  adapters: {
+    wallet: string;
+    kms: string;
+    paymentRails: string;
+    identity: string;
+  };
+  resend: { fromEmail: string; apiKey: string };
+  appStore: { teamId: string; bundleId: string; environment: boolean };
+}
+
+interface GatewayConfig {
+  name: string;
+  cors: { origin: string };
+}
+
+interface BusinessConfig {
+  i18n: { defaultLocale: string };
+  vault: { min: number; max: number };
+  strategy: {
+    stability: { btc: number; eth: number; usdc: number; [key: string]: number };
+    wealth: { btc: number; eth: number; usdc: number; [key: string]: number };
+  };
+  ethereum: { mainnetChainId: number; testnetChainId: number };
+}
+
+export interface IConfiguration {
+  core: CoreConfig;
+  observability: ObservabilityConfig;
+  data: DataConfig;
+  providers: ExternalProvidersConfig;
+  gateway: GatewayConfig;
+  business: BusinessConfig;
+}
+
+/**
+ * ============================================================================
+ * EXPORTED CONFIGURATION TREE
+ * ============================================================================
+ * The centralized, strictly-typed configuration object injected into the
+ * application Context.
+ */
+const configurations: IConfiguration = {
+  core: {
+    namespace: env.NAMESPACE,
+    environment: {
+      name: env.NODE_ENV,
+      timeout: env.GLOBAL_TIMEOUT,
+      isProd: env.isProduction,
+      isStag: env.NODE_ENV === 'staging',
+      isTest: env.isTest,
+      isDev: env.isDevelopment,
+    },
+    service: {
+      type: env.SERVICE_TYPE,
+      name: env.SERVICE_NAME,
+    },
+    network: {
+      host: env.HOST,
+      port: env.PORT,
+    },
+  },
+  observability: {
+    logger: {
+      level: env.LOG_LEVEL,
+    },
+    sentry: {
+      dsn: env.SENTRY_DSN,
+    },
+  },
+  data: {
+    database: {
+      url: env.DATABASE_URL,
+    },
+    redis: {
+      // Redis databases are logically isolated by numeric index
+      webhooks: `${env.REDIS_URL}/1`,
+      subscriptions: `${env.REDIS_URL}/2`,
+      tokens: `${env.REDIS_URL}/3`,
+      audit: `${env.REDIS_URL}/4`,
+      cache: `${env.REDIS_URL}/5`,
+      rateLimit: `${env.REDIS_URL}/6`,
+      cronjobs: `${env.REDIS_URL}/7`,
+    },
+    kafka: {
+      url: env.KAFKA_URL,
+      schemaRegistryUrl: env.KAFKA_SCHEMA_REGISTRY_URL,
+      requestTimeout: 30000,
+      connectionTimeout: 30000,
+      enforceRequestTimeout: true,
+      deadLetterTopic: `${env.NAMESPACE}-dead-letter`,
+      deadLetterSchemaName: 'domains.system.schemas.dead-letter',
+    },
+  },
+  providers: {
+    adapters: {
+      wallet: env.WALLET_PROVIDER,
+      kms: env.KMS_PROVIDER,
+      paymentRails: env.PAYMENT_RAILS_PROVIDER,
+      identity: env.IDENTITY_PROVIDER,
+    },
+    resend: {
+      fromEmail: env.RESEND_FROM_EMAIL,
+      apiKey: env.RESEND_API_KEY,
+    },
+    appStore: {
+      teamId: env.APP_STORE_TEAM_ID,
+      bundleId: env.APP_STORE_BUNDLE_ID,
+      environment: env.APP_STORE_ENVIRONMENT === 'production',
+    },
+  },
+  gateway: {
+    name: env.GATEWAY_NAME,
+    cors: { origin: env.GATEWAY_CORS_ORIGIN },
+  },
+  business: {
+    i18n: {
+      defaultLocale: env.I18N_DEFAULT_LOCALE,
+    },
+    vault: {
+      min: env.VAULT_MIN_PERIOD,
+      max: env.VAULT_MAX_PERIOD,
+    },
+    strategy: {
+      stability: { btc: 20, eth: 20, usdc: 60 },
+      wealth: { btc: 60, eth: 30, usdc: 10 },
+    },
+    ethereum: {
+      mainnetChainId: env.MAINNET_CHAIN_ID,
+      testnetChainId: env.TESTNET_CHAIN_ID,
+    },
+  },
+};
+
+export default configurations;

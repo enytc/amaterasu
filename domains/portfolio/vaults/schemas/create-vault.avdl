@@ -1,0 +1,9 @@
+@namespace("com.enytc.amaterasu.portfolio.vaults.v1")
+protocol CreateVault {
+  import idl "vault-params.avdl";
+
+  record CreateVaultParams {
+    string vaultWalletId;
+    VaultParams vaultParams;
+  }
+}

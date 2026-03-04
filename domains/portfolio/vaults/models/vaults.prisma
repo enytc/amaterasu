@@ -1,0 +1,19 @@
+enum VaultStrategyType {
+  STABILITY
+  WEALTH
+}
+
+model Vaults {
+  id         String            @id @default(uuid())
+  userId     String
+  walletId   String            @unique
+  strategyId String
+  period     Int
+  strategy   VaultStrategyType
+  startedAt  DateTime
+  unlockAt   DateTime
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([userId])
+}

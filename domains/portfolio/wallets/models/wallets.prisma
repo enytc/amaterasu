@@ -1,0 +1,23 @@
+enum WalletType {
+  ACCOUNT
+  VAULT
+}
+
+enum WalletStatus {
+  PROCESSING
+  ACTIVE
+}
+
+model Wallets {
+  id         String       @id @default(uuid())
+  userId     String
+  externalId String?      @unique
+  address    String?
+  network    String?
+  type       WalletType
+  status     WalletStatus @default(PROCESSING)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([userId])
+}

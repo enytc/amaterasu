@@ -1,0 +1,43 @@
+enum TransactionType {
+  DEPOSIT
+  WITHDRAW
+  ALLOCATION
+}
+
+enum TransactionStatus {
+  SUCCESS
+  PROCESSING
+  FAILED
+}
+
+enum TransactionCurrency {
+  USD
+  BRL
+  BTC
+  ETH
+  USDC
+}
+
+enum TransactionPaymentMethod {
+  PIX
+  NONE
+}
+
+model Transactions {
+  id                         String                   @id @default(uuid())
+  userId                     String
+  originatorId               String
+  amount                     String
+  netAmount                  String
+  exchangeRateQuote          String
+  exchangeRateQuoteCurrency  TransactionCurrency
+  exchangeRateAmount         String
+  exchangeRateAmountCurrency TransactionCurrency
+  fees                       String
+  paymentMethod              TransactionPaymentMethod @default(NONE)
+  type                       TransactionType
+  status                     TransactionStatus
+  processedAt                DateTime?
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @updatedAt
+}

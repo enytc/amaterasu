@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package domains.portfolio.wallets.services;
+
+enum WalletGroupType {
+  ACCOUNT = 0;
+  VAULT = 1;
+}
+
+enum KMSType {
+  KMS_ACCOUNT = 0;
+  KMS_VAULT = 1;
+}
+
+service WalletService {
+  rpc CreateWalletGroup (CreateWalletGroupRequest) returns (CreateWalletGroupResponse);
+  rpc CreateBlockchainWallet (CreateBlockchainWalletRequest) returns (CreateBlockchainWalletResponse);
+}
+
+message CreateWalletGroupRequest {
+  WalletGroupType type = 1;
+}
+
+message CreateWalletGroupResponse {
+  string id = 1;
+}
+
+message CreateBlockchainWalletRequest {
+  string external_id = 1;
+  WalletGroupType type = 2;
+  KMSType kms_type = 3;
+}
+
+message CreateBlockchainWalletResponse {
+  string id = 1;
+  string public_address = 2;
+  string network = 3;
+}

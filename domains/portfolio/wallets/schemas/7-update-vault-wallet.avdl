@@ -1,0 +1,12 @@
+@namespace("com.enytc.amaterasu.portfolio.wallets.v1")
+protocol UpdateVaultWallet {
+  import idl "../../vaults/schemas/vault-params.avdl";
+
+  record UpdateVaultWalletParams {
+    string id;
+    string providerId;
+    string address;
+    string network;
+    com.enytc.amaterasu.portfolio.vaults.v1.VaultParams vaultParams;
+  }
+}

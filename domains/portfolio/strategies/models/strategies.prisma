@@ -1,0 +1,13 @@
+enum StrategyType {
+  STABILITY
+  WEALTH
+}
+
+model Strategies {
+  id         String       @id @default(uuid())
+  name       String
+  type       StrategyType
+  allocation Json
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}

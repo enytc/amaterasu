@@ -1,0 +1,56 @@
+{
+  "name": "Amaterasu",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:22-bookworm",
+  "runArgs": ["--name", "${localEnv:USER}_amaterasu_devcontainer"],
+  "features": {
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": true,
+      "installOhMyZsh": true,
+      "upgradePackages": true
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "editorconfig.editorconfig",
+        "yzhang.markdown-all-in-one",
+        "foxundermoon.shell-format",
+        "ms-vscode.makefile-tools",
+        "dotenv.dotenv-vscode",
+        "ms-vscode.vscode-json",
+        "redhat.vscode-yaml",
+        "oxc.oxc-vscode",
+        "esbenp.prettier-vscode",
+        "christian-kohler.npm-intellisense",
+        "apollographql.vscode-apollo",
+        "zxh404.vscode-proto3",
+        "streetsidesoftware.avro",
+        "Prisma.prisma",
+        "doppler.doppler-vscode",
+        "ms-azuretools.vscode-containers",
+        "GitHub.vscode-github-actions",
+        "wayou.vscode-todo-highlight",
+        "mutantdino.resourcemonitor"
+      ],
+      "settings": {
+        "extensions.ignoreRecommendations": true,
+        "terminal.integrated.defaultProfile.linux": "zsh",
+        "terminal.integrated.profiles.linux": {
+          "zsh": {
+            "path": "/usr/bin/zsh"
+          }
+        }
+      }
+    }
+  },
+  "forwardPorts": [],
+  "postCreateCommand": "git config --global --add safe.directory /workspaces/amaterasu && ./framework/scripts/dev-setup.sh",
+  "remoteUser": "root",
+  "containerEnv": {
+    "SHELL": "/usr/bin/zsh",
+    "NODE_ENV": "development"
+  },
+  "onCreateCommand": "echo 'Container created! Node version:' && node --version",
+  "postStartCommand": "echo 'Welcome to your Node development environment! 🚀' && node --version"
+}

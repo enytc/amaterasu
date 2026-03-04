@@ -1,0 +1,9 @@
+{
+  "domains": {
+    "account": {
+      "device": {
+        "title": "Device"
+      }
+    }
+  }
+}

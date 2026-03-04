@@ -1,0 +1,10 @@
+{
+  "client": {
+    "service": {
+      "name": "amaterasu",
+      "localSchemaFile": "./gateways/graphql/schema.graphql"
+    },
+    "includes": ["./gateways/graphql/schema.graphql", "./gateways/graphql/**/*.ts"],
+    "excludes": ["**/node_modules"]
+  }
+}

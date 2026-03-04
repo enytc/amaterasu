@@ -1,0 +1,9 @@
+{
+  "domains": {
+    "cashflows": {
+      "withdraws": {
+        "title": "Withdraws"
+      }
+    }
+  }
+}

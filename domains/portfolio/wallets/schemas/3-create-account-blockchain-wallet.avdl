@@ -1,0 +1,10 @@
+@namespace("com.enytc.amaterasu.portfolio.wallets.v1")
+protocol CreateAccountBlockchainWallet {
+  import idl "../../vaults/schemas/vault-params.avdl";
+
+  record CreateAccountBlockchainWalletParams {
+    string accountWalletId;
+    string type;
+    com.enytc.amaterasu.portfolio.vaults.v1.VaultParams vaultParams;
+  }
+}

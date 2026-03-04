@@ -1,0 +1,7 @@
+@namespace("com.enytc.amaterasu.portfolio.wallets.v1")
+protocol WalletEntrypoint {
+  record Entrypoint {
+    int period;
+    string strategy;
+  }
+}

@@ -1,0 +1,66 @@
+# ==============================================================================
+# AMATERASU PROJECT - CODE OWNERS
+# ==============================================================================
+# This file defines the individuals or teams responsible for specific areas 
+# of the Amaterasu codebase.
+#
+# GitHub uses this file to automatically request reviews when pull requests 
+# modify owned files. It is a critical part of our security and compliance 
+# strategy, ensuring that sensitive infrastructure and proprietary logic 
+# are always reviewed by authorized personnel.
+#
+# Syntax Rules:
+# - Order matters: The LAST matching pattern takes precedence.
+# - Use absolute paths starting with '/' to anchor to the repository root.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# DEFAULT OWNERSHIP
+# ------------------------------------------------------------------------------
+# Unless a more specific rule below matches, all changes require review from 
+# the backend engineering team.
+*                                           @enytc/backend-team
+
+# ------------------------------------------------------------------------------
+# RESTRICTED INFRASTRUCTURE & INTELLECTUAL PROPERTY
+# ------------------------------------------------------------------------------
+# The following directories and files contain highly sensitive infrastructure, 
+# proprietary architectural patterns, or critical configuration. 
+# Modifications to these areas carry significant risk and require exclusive 
+# review and approval from the Lead Architect (@chrisenytc).
+
+# Proprietary Runtime Engine
+/framework/                                 @chrisenytc
+
+# Core Entrypoint & TypeScript Config
+/index.ts                                   @chrisenytc
+/tsconfig.json                              @chrisenytc
+
+# Containerization & Development Environments
+/Dockerfile                                 @chrisenytc
+/.devcontainer/                             @chrisenytc
+
+# Git Configuration & AI Agent Mandates
+/.gitignore                                 @chrisenytc
+/GEMINI.md                                  @chrisenytc
+/CODEOWNERS                                 @chrisenytc
+
+# Environment Secrets & Configuration Templates
+/.env.*                                     @chrisenytc
+
+# ------------------------------------------------------------------------------
+# RESTRICTED BUSINESS DOMAINS
+# ------------------------------------------------------------------------------
+# Certain business domains handle highly sensitive financial operations, 
+# custodial wallet management, and core system orchestration. These are 
+# strictly owned by @chrisenytc.
+
+# Core System Orchestration (Dead-letters, event archiving, schema resets)
+/domains/system/                            @chrisenytc
+
+# Custodial Wallet Infrastructure (High Security Risk)
+/domains/portfolio/wallets/                 @chrisenytc
+
+# Core Cashflow Operations (Financial Ledger Risk)
+/domains/cashflows/deposits/                @chrisenytc
+/domains/cashflows/withdraws/               @chrisenytc

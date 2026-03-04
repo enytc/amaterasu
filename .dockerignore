@@ -1,0 +1,17 @@
+# Ignore everything
+*
+
+# But not these directories
+!config/
+!gateways/
+!domains/
+!shared/
+!framework/
+
+# But not these files...
+!package.json
+!package-lock.json
+!index.ts
+!instrument.ts
+!tsconfig.json
+!base.prisma

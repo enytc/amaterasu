@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "composite": false,
+    "types": [],
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": false,
+    "outDir": "./dist",
+    "strictNullChecks": true,
+    "esModuleInterop": true,
+    "sourceMap": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "esnext",
+    "baseUrl": "./",
+    "paths": {
+      "@*": ["*"],
+      "@config": ["config/*.ts"],
+      "@gateways": ["gateways/*.ts"],
+      "@domains": ["domains/*.ts"],
+      "@shared": ["shared/*.ts"],
+      "@framework": ["framework/*.ts"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "**/node_modules/*", ".react-email"]
+}

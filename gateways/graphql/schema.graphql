@@ -1,0 +1,374 @@
+"""
+//
+//
+// Schema support utils
+//
+//
+"""
+scalar UUID
+scalar JSON
+scalar DateTime
+
+directive @requiresAuth on FIELD_DEFINITION
+directive @requiresRole(role: Role) on FIELD_DEFINITION
+
+enum Locale {
+  EN
+  PT
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum DocumentType {
+  SSN
+  CPF
+}
+
+enum Country {
+  US
+  BR
+}
+
+enum Currency {
+  USD
+  BRL
+}
+
+enum Platform {
+  IOS
+  ANDROID
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAW
+  ALLOCATION
+}
+
+enum TransactionStatus {
+  SUCCESS
+  PROCESSING
+  FAILED
+}
+
+enum TransactionCurrency {
+  USD
+  BRL
+  BTC
+  ETH
+  USDC
+}
+
+enum TransactionPaymentMethod {
+  PIX
+  NONE
+}
+
+enum KYCStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  APPROVED
+  DECLINED
+  IN_REVIEW
+  RESUBMITTED
+  EXPIRED
+  ABANDONED
+  KYC_EXPIRED
+}
+
+"""
+//
+//
+// General Types
+//
+//
+"""
+type HealthCheck {
+  status: Boolean!
+}
+
+"""
+//
+//
+// Account Types
+//
+//
+"""
+type User {
+  id: UUID!
+  email: String!
+  fullName: String!
+  displayName: String
+  avatarUrl: String
+  documentNumber: String
+  documentType: DocumentType
+  country: Country
+  currency: Currency
+  locale: Locale
+  role: Role
+  isOnboarded: Boolean
+  isApproved: Boolean
+  isBanned: Boolean
+  dateOfBirth: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type AccountBalance {
+  amount: Int!
+}
+
+type CompleteOnboardingResponse {
+  success: Boolean!
+}
+
+type CreateVaultResponse {
+  success: Boolean!
+}
+
+"""
+//
+//
+// Cashflows Types
+//
+//
+"""
+type Transaction {
+  id: UUID!
+  userId: String!
+  amount: String!
+  netAmount: String!
+  exchangeRateQuote: String!
+  exchangeRateQuoteCurrency: TransactionCurrency!
+  exchangeRateAmount: String!
+  exchangeRateAmountCurrency: TransactionCurrency!
+  fees: String!
+  paymentMethod: TransactionPaymentMethod!
+  type: TransactionType!
+  status: TransactionStatus!
+  processedAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+"""
+//
+//
+// Portfolio Types
+//
+//
+"""
+type PortfolioBalance {
+  balance: Int!
+  monthlyPercentage: Float!
+  monthlyPerformance: Boolean!
+  totalInvestedThisMonth: Int!
+}
+
+type PortfolioPerformancePeriods {
+  oneWeek: [Int]!
+  oneMonth: [Int]!
+  threeMonths: [Int]!
+  sixMonths: [Int]!
+  oneYear: [Int]!
+  all: [Int]!
+}
+
+type PortfolioPerformance {
+  datasets: PortfolioPerformancePeriods!
+}
+
+enum VaultStrategy {
+  STABILITY
+  WEALTH
+}
+
+type VaultDetails {
+  id: ID!
+  period: Int!
+  strategy: VaultStrategy!
+  startedAt: DateTime!
+  unlockAt: DateTime!
+}
+
+type PortfolioAllocation {
+  symbol: String!
+  name: String!
+  color: String!
+  percentage: Float!
+  imageName: String!
+}
+
+type PortfolioAllocations {
+  assets: [PortfolioAllocation]!
+}
+
+type TotalInvested {
+  amount: Int!
+}
+
+"""
+//
+//
+// Response Types
+//
+//
+"""
+type LoginOrSignupResponse {
+  token: String!
+}
+
+type LogoutResponse {
+  success: Boolean!
+}
+
+type OnboardingStatusChangedResponse {
+  userId: UUID!
+  approved: Boolean!
+}
+
+type VaultCreationCompletedResponse {
+  userId: UUID!
+  success: Boolean!
+}
+
+type RegisterDeviceResponse {
+  success: Boolean!
+}
+
+type RemoveDeviceResponse {
+  success: Boolean!
+}
+
+type UpdateDisplayNameResponse {
+  success: Boolean!
+}
+
+type UpdateUserDataResponse {
+  success: Boolean!
+}
+
+type CreateKYCSessionResponse {
+  success: Boolean!
+  sessionId: String
+  sessionToken: String
+  tosLink: String
+  kycStatus: KYCStatus
+}
+
+type SaveSignedAgreementResponse {
+  success: Boolean!
+}
+
+type Device {
+  id: UUID!
+  deviceId: String!
+  deviceModel: String!
+  deviceOSVersion: String!
+  platform: Platform!
+  location: String!
+  lastUsedAt: DateTime!
+  current: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+"""
+Defines queries for retrieving data.
+"""
+type Query {
+  """
+  General
+  """
+  getHealthCheck: HealthCheck!
+  """
+  Account
+  """
+  getCurrentUser: User! @requiresAuth
+  getAccountBalance: AccountBalance! @requiresAuth
+  getDevices(deviceId: String!): [Device]! @requiresAuth
+  """
+  Cashflows
+  """
+  getTransactions(limit: Int!, offset: Int!): [Transaction]! @requiresAuth
+  """
+  Portfolio
+  """
+  getPortfolioBalance: PortfolioBalance! @requiresAuth
+  getPortfolioPerformance: PortfolioPerformance! @requiresAuth
+  getVaultDetails: VaultDetails @requiresAuth
+  getPortfolioAllocations: PortfolioAllocations! @requiresAuth
+  getTotalInvested: TotalInvested! @requiresAuth
+}
+
+"""
+Defines mutations for changing data.
+"""
+type Mutation {
+  """
+  A mutation to create a new account or login into an already created.
+  """
+  loginOrSignup(fullName: String!, email: String!, locale: Locale!, providerUserId: String!, identityToken: String!): LoginOrSignupResponse
+  """
+  A mutation to logout from the application.
+  """
+  logout: LogoutResponse @requiresAuth
+  """
+  A mutation to update the user display name.
+  """
+  updateDisplayName(displayName: String!): UpdateDisplayNameResponse @requiresAuth
+  """
+  A mutation to update the user data.
+  """
+  updateUserData(
+    fullName: String!
+    displayName: String
+    documentNumber: String!
+    documentType: DocumentType!
+    dateOfBirth: String!
+    country: Country!
+    currency: Currency!
+    locale: Locale!
+  ): UpdateUserDataResponse @requiresAuth
+  """
+  A mutation to complete the user onboarding.
+  """
+  completeOnboarding: CompleteOnboardingResponse @requiresAuth
+  """
+  A mutation to register a device.
+  """
+  registerDevice(deviceId: String!, deviceModel: String!, deviceOSVersion: String!, platform: Platform!, pushToken: String!, location: String!): RegisterDeviceResponse @requiresAuth
+  """
+  A mutation to remove a device.
+  """
+  removeDeviceById(id: UUID!): RemoveDeviceResponse @requiresAuth
+  """
+  A mutation to create a new custodial wallet.
+  """
+  createVault(period: Int!, strategy: VaultStrategy!): CreateVaultResponse @requiresAuth
+  """
+  A mutation to create a new KYC session.
+  """
+  createKYCSession(idempotencyKey: UUID!, redirectUri: String!): CreateKYCSessionResponse @requiresAuth
+  """
+  A mutation to save a signed agreement.
+  """
+  saveSignedAgreement(signedAgreementId: String!): SaveSignedAgreementResponse @requiresAuth
+}
+
+"""
+Defines subscriptions for real-time updates.
+"""
+type Subscription {
+  """
+  Subscribes to onboarding status changes.
+  """
+  onboardingStatusChanged(userId: UUID!): OnboardingStatusChangedResponse! @requiresAuth
+  """
+  Subscribes to vault creation completed events.
+  """
+  vaultCreationCompleted(userId: UUID!): VaultCreationCompletedResponse! @requiresAuth
+}
