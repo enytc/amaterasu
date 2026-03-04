@@ -7,9 +7,12 @@ import { Context } from '@framework/interfaces/context';
 import { IDatabase } from '@framework/interfaces/database';
 
 // Module imports
+import { writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 // Importing PrismaClient from the generated Prisma client library.
 // WHY: Prisma is our ORM of choice, providing type safety and a robust query builder.
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 
 /**
  * Database Class
@@ -38,10 +41,30 @@ export class Database implements IDatabase {
   constructor(context: Context) {
     this.context = context;
 
+    let dbUrl = this.context.config.data.database.url;
+    const { caCert, connectionLimit } = this.context.config.data.database;
+
+    // Dynamically update the connection string with CA cert and limits
+    // WHY: We need to write the in-memory string cert to a file for Prisma to read, and safely
+    // handle query string parameter injection for postgres connections.
+    if (caCert || (connectionLimit && connectionLimit > 0)) {
+      const parsedUrl = new URL(dbUrl);
+      if (connectionLimit && connectionLimit > 0) {
+        parsedUrl.searchParams.set('connection_limit', connectionLimit.toString());
+      }
+      if (caCert) {
+        const certPath = join(tmpdir(), 'prisma-ca.pem');
+        writeFileSync(certPath, caCert);
+        parsedUrl.searchParams.set('sslcert', certPath);
+      }
+      dbUrl = parsedUrl.toString();
+    }
+
     // Initialize Prisma Client with extensive logging enabled.
     // WHY: In a production environment, we need deep observability into query performance,
     // warnings, and errors. Emitting these as events allows us to pipe them into our Pino logger.
     this.prisma = new PrismaClient({
+      datasources: { db: { url: dbUrl } },
       log: [
         { emit: 'event', level: 'query' },
         { emit: 'event', level: 'error' },

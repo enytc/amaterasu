@@ -65,6 +65,8 @@ const env = cleanEnv(process.env, {
   // --------------------------------------------------------------------------
   // CockroachDB/PostgreSQL connection string
   DATABASE_URL: str(),
+  DATABASE_CA_CERT: str({ default: '' }),
+  DATABASE_CONNECTION_LIMIT: num({ default: 20 }),
   // Base Redis/Dragonfly connection string
   REDIS_URL: str(),
   // Kafka broker endpoints (comma separated)
@@ -148,7 +150,7 @@ interface ObservabilityConfig {
 }
 
 interface DataConfig {
-  database: { url: string };
+  database: { url: string; caCert?: string; connectionLimit?: number };
   redis: {
     webhooks: string;
     subscriptions: string;
@@ -242,6 +244,8 @@ const configurations: IConfiguration = {
   data: {
     database: {
       url: env.DATABASE_URL,
+      caCert: env.DATABASE_CA_CERT,
+      connectionLimit: env.DATABASE_CONNECTION_LIMIT,
     },
     redis: {
       // Redis databases are logically isolated by numeric index
