@@ -71,6 +71,9 @@ const env = cleanEnv(process.env, {
   REDIS_URL: str(),
   // Kafka broker endpoints (comma separated)
   KAFKA_URL: str(),
+  KAFKA_CA_CERT: str({ default: '' }),
+  KAFKA_ACCESS_CERT: str({ default: '' }),
+  KAFKA_ACCESS_KEY: str({ default: '' }),
   // Confluent Schema Registry endpoint
   KAFKA_SCHEMA_REGISTRY_URL: str(),
 
@@ -162,6 +165,9 @@ interface DataConfig {
   };
   kafka: {
     url: string;
+    caCert?: string;
+    accessCert?: string;
+    accessKey?: string;
     schemaRegistryUrl: string;
     requestTimeout: number;
     connectionTimeout: number;
@@ -259,6 +265,9 @@ const configurations: IConfiguration = {
     },
     kafka: {
       url: env.KAFKA_URL,
+      caCert: env.KAFKA_CA_CERT,
+      accessCert: env.KAFKA_ACCESS_CERT,
+      accessKey: env.KAFKA_ACCESS_KEY,
       schemaRegistryUrl: env.KAFKA_SCHEMA_REGISTRY_URL,
       requestTimeout: 30000,
       connectionTimeout: 30000,

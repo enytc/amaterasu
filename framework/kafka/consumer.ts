@@ -14,6 +14,8 @@ import { CompressionTypes, Consumer, ConsumerSubscribeTopics, Kafka, logCreator,
 
 // Module imports
 import path from 'path'; // Node.js built-in module for handling file paths.
+import { ConnectionOptions } from 'tls'; // Node TLS Connection Options
+
 
 /**
  * KafkaConsumer Class
@@ -84,12 +86,27 @@ export class KafkaConsumer implements IKafkaConsumer {
     };
 
     /**
+     * Define the TLS Configuration if certificates are present.
+     */
+    let sslOptions: ConnectionOptions | undefined;
+
+    if (config.data.kafka.caCert && config.data.kafka.accessCert && config.data.kafka.accessKey) {
+      sslOptions = {
+        rejectUnauthorized: true,
+        ca: [config.data.kafka.caCert],
+        cert: config.data.kafka.accessCert,
+        key: config.data.kafka.accessKey,
+      };
+    }
+
+    /**
      * Initialize the Kafka client.
      * Configured for resilience and production observation.
      */
     this.kafka = new Kafka({
       clientId: config.core.service.name, // Unique ID for this client instance.
       brokers: [config.data.kafka.url], // List of seed brokers.
+      ssl: sslOptions, // Inject SSL connection profile.
       logLevel: logLevel.ERROR, // Only log errors by default to reduce noise in high-throughput logs.
       logCreator: PinoLogCreator, // Use the custom Pino adapter.
       requestTimeout: config.data.kafka.requestTimeout, // Time to wait for a response before timing out.
