@@ -24,6 +24,10 @@
       "name": "Scripts",
       "path": "./framework/scripts",
     },
+     {
+      "name": "Infrastructure",
+      "path": "./framework/infrastructure",
+    },
     {
       "name": "Framework",
       "path": "./framework",
