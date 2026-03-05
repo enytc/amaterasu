@@ -143,6 +143,27 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "logs_primary_acce
   }
 }
 
+# Checkov CKV2_AWS_62: Ensure S3 buckets should have event notifications enabled
+resource "aws_s3_bucket_notification" "logs_primary_access_logs_tier2" {
+  bucket      = aws_s3_bucket.logs_primary_access_logs_tier2.id
+  eventbridge = true
+}
+
+# Checkov CKV2_AWS_61: Ensure that an S3 bucket has a lifecycle configuration
+resource "aws_s3_bucket_lifecycle_configuration" "logs_primary_access_logs_tier2" {
+  bucket = aws_s3_bucket.logs_primary_access_logs_tier2.id
+  rule {
+    id     = "auto-delete-old-tier2-logs"
+    status = "Enabled"
+    expiration {
+      days = 365
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "logs_primary_access_logs_tier2" {
   bucket                  = aws_s3_bucket.logs_primary_access_logs_tier2.id
   block_public_acls       = true
@@ -443,6 +464,165 @@ resource "aws_alb_listener_rule" "route_boundary" {
   condition {
     host_header {
       values = ["boundary.amaterasu.network"]
+    }
+  }
+}
+
+# ------------------------------------------------------------------------------
+# Checkov CKV_AWS_144: Cross Region Replication Subsystem
+# ------------------------------------------------------------------------------
+# We deliberately instantiate an IAM Role to act on behalf of S3 to stream logs.
+resource "aws_iam_role" "s3_replication_role" {
+  name = "amaterasu-s3-replication-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "s3.amazonaws.com"
+        }
+      }
+    ]
+  })
+}
+
+# Secondary cross-region bucket to house replicates explicitly for CKV_AWS_144 natively.
+resource "aws_s3_bucket" "logs_replica" {
+  provider      = aws.secondary
+  bucket_prefix = "amaterasu-alb-logs-replica-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_versioning" "logs_replica" {
+  provider = aws.secondary
+  bucket   = aws_s3_bucket.logs_replica.id
+  versioning_configuration { status = "Enabled" }
+}
+
+# Checkov CKV_AWS_145: Ensure that S3 buckets are encrypted with KMS by default
+resource "aws_kms_key" "logs_replica_key" {
+  provider                = aws.secondary
+  description             = "KMS key for ALB Logs Replica S3 Bucket"
+  deletion_window_in_days = 7
+  enable_key_rotation     = true
+}
+
+resource "aws_kms_key_policy" "logs_replica_key" {
+  provider = aws.secondary
+  key_id   = aws_kms_key.logs_replica_key.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "Enable IAM User Permissions"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "logs_replica" {
+  provider = aws.secondary
+  bucket   = aws_s3_bucket.logs_replica.id
+  rule {
+    apply_server_side_encryption_by_default {
+      kms_master_key_id = aws_kms_key.logs_replica_key.arn
+      sse_algorithm     = "aws:kms"
+    }
+  }
+}
+
+# Checkov CKV2_AWS_6: Ensure that S3 bucket has a Public Access block
+resource "aws_s3_bucket_public_access_block" "logs_replica" {
+  provider                = aws.secondary
+  bucket                  = aws_s3_bucket.logs_replica.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Checkov CKV2_AWS_61: Ensure that an S3 bucket has a lifecycle configuration
+resource "aws_s3_bucket_lifecycle_configuration" "logs_replica" {
+  provider = aws.secondary
+  bucket   = aws_s3_bucket.logs_replica.id
+  rule {
+    id     = "auto-delete-old-replica-logs"
+    status = "Enabled"
+    expiration {
+      days = 365
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+# Checkov CKV2_AWS_62: Ensure S3 buckets should have event notifications enabled
+resource "aws_s3_bucket_notification" "logs_replica" {
+  provider    = aws.secondary
+  bucket      = aws_s3_bucket.logs_replica.id
+  eventbridge = true
+}
+
+# Checkov CKV_AWS_18: Ensure the S3 bucket has access logging enabled (logs locally to itself)
+resource "aws_s3_bucket_logging" "logs_replica" {
+  provider      = aws.secondary
+  bucket        = aws_s3_bucket.logs_replica.id
+  target_bucket = aws_s3_bucket.logs_replica.id
+  target_prefix = "replica-access-logs/"
+}
+
+resource "aws_s3_bucket_replication_configuration" "logs_primary" {
+  # Must have versioning enabled for replication to function according to AWS spec.
+  depends_on = [aws_s3_bucket_versioning.logs_primary]
+
+  role   = aws_iam_role.s3_replication_role.arn
+  bucket = aws_s3_bucket.logs_primary.id
+
+  rule {
+    id     = "replicate-alb-logs-to-secondary"
+    status = "Enabled"
+    destination {
+      bucket = aws_s3_bucket.logs_replica.arn
+    }
+  }
+}
+
+resource "aws_s3_bucket_replication_configuration" "logs_primary_access_logs" {
+  depends_on = [aws_s3_bucket_versioning.logs_primary_access_logs]
+
+  role   = aws_iam_role.s3_replication_role.arn
+  bucket = aws_s3_bucket.logs_primary_access_logs.id
+
+  rule {
+    id     = "replicate-access-logs-to-secondary"
+    status = "Enabled"
+    destination {
+      bucket = aws_s3_bucket.logs_replica.arn
+    }
+  }
+}
+
+resource "aws_s3_bucket_replication_configuration" "logs_primary_access_logs_tier2" {
+  depends_on = [aws_s3_bucket_versioning.logs_primary_access_logs_tier2]
+
+  role   = aws_iam_role.s3_replication_role.arn
+  bucket = aws_s3_bucket.logs_primary_access_logs_tier2.id
+
+  rule {
+    id     = "replicate-tier2-logs-to-secondary"
+    status = "Enabled"
+    destination {
+      bucket = aws_s3_bucket.logs_replica.arn
     }
   }
 }
