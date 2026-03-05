@@ -30,10 +30,11 @@
         "streetsidesoftware.avro",
         "Prisma.prisma",
         "doppler.doppler-vscode",
+        "hashicorp.terraform",
         "ms-azuretools.vscode-containers",
         "GitHub.vscode-github-actions",
         "wayou.vscode-todo-highlight",
-        "mutantdino.resourcemonitor",
+        "mutantdino.resourcemonitor"
       ],
       "settings": {
         "extensions.ignoreRecommendations": true,

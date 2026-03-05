@@ -11,7 +11,7 @@
 # AWS Organizations Setup
 # ------------------------------------------------------------------------------
 # Initializes the AWS Organization to centrally manage policies and billing.
-resource "aws_organizations_organization" "amaterasu_root" {
+resource "aws_organizations_organization" "enytc_root" {
   # Enables all features, which is required to use Service Control Policies (SCPs).
   # SCPs are critical for enforcing security invariants across all sub-accounts.
   feature_set = "ALL"
@@ -87,7 +87,7 @@ resource "aws_organizations_policy" "security_guardrails" {
 resource "aws_organizations_policy_attachment" "root_attachment" {
   # References the active root ID dynamically from the organization creation block.
   # This ensures the policy applies globally to all current and future accounts.
-  target_id = aws_organizations_organization.amaterasu_root.roots[0].id
+  target_id = aws_organizations_organization.enytc_root.roots[0].id
 
   # Connects the explicit policy ID generated from the aws_organizations_policy resource.
   policy_id = aws_organizations_policy.security_guardrails.id

@@ -48,7 +48,7 @@ job "gateways-graphql" {
       # The 'config' block applies specific rules specifically to Docker.
       config {
         # The image target requested by the user: our locally built development image.
-        image = "amaterasu:dev"
+        image = "enytc:dev"
 
         # Explicitly forward the matched 'http' network port specified above.
         ports = ["http"]

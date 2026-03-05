@@ -12,7 +12,7 @@
 # This represents the ONLY entrypoint exposed to the Internet via the IGW.
 resource "aws_security_group" "primary_alb_sg" {
   # Assigns a deeply descriptive name for logging transparency.
-  name = "amaterasu-primary-alb-zero-trust-sg"
+  name = "enytc-primary-alb-zero-trust-sg"
 
   # Auditable description mandated for all security constructs.
   description = "Strict inbound edge firewall for the L4/L7 internet-facing Load Balancer."
@@ -52,7 +52,7 @@ resource "aws_security_group" "primary_alb_sg" {
     cidr_blocks = ["10.0.0.0/16"]
   }
 
-  tags = { Name = "amaterasu-primary-alb-sg" }
+  tags = { Name = "enytc-primary-alb-sg" }
 }
 
 # ------------------------------------------------------------------------------
@@ -61,7 +61,7 @@ resource "aws_security_group" "primary_alb_sg" {
 # Deeply restricted core layer hosting Consul, Vault, and Nomad leader nodes.
 resource "aws_security_group" "primary_servers_sg" {
   # Contextually labels this explicitly as the control plane firewall.
-  name = "amaterasu-primary-servers-sg"
+  name = "enytc-primary-servers-sg"
 
   # Audit trail description establishing its critical containment purpose.
   description = "Contains the HashiStack Control Plane. Restricts all traffic strictly to internal VPC and ALB."
@@ -69,17 +69,47 @@ resource "aws_security_group" "primary_servers_sg" {
   # Bounds it locally to the primary isolation boundary.
   vpc_id = module.network_primary.vpc_id
 
-  # Ingress: Allow heartbeat and raft consensus internally across ALL nodes.
+  # Ingress: Explicit HashiCorp Control Plane Ports (Zero-Trust Internal)
   ingress {
-    # Necessary for Consul LAN Gossip, Nomad RPC, Vault HA peering.
-    description = "Permit completely trusted interconnectivity within the private VPC boundary."
-
-    # Permits all packet protocols internally.
-    protocol  = "-1"
-    from_port = 0
-    to_port   = 0
-
-    # Confines trust firmly at the VPC wall boundary.
+    description = "Consul Server RPC (Raft)"
+    protocol    = "tcp"
+    from_port   = 8300
+    to_port     = 8300
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Consul LAN Gossip (TCP/UDP)"
+    protocol    = "tcp"
+    from_port   = 8301
+    to_port     = 8301
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Consul LAN Gossip UDP"
+    protocol    = "udp"
+    from_port   = 8301
+    to_port     = 8301
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Nomad Server RPC & Raft"
+    protocol    = "tcp"
+    from_port   = 4646
+    to_port     = 4648
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Vault HA Cluster & API"
+    protocol    = "tcp"
+    from_port   = 8200
+    to_port     = 8201
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Boundary Controller Cluster & API"
+    protocol    = "tcp"
+    from_port   = 9200
+    to_port     = 9201
     cidr_blocks = ["10.0.0.0/16"]
   }
 
@@ -112,7 +142,7 @@ resource "aws_security_group" "primary_servers_sg" {
     cidr_blocks = [module.network_primary.vpc_cidr_block]
   }
 
-  tags = { Name = "amaterasu-primary-servers-sg" }
+  tags = { Name = "enytc-primary-servers-sg" }
 }
 
 # ------------------------------------------------------------------------------
@@ -121,7 +151,7 @@ resource "aws_security_group" "primary_servers_sg" {
 # Less restricted layer managing dynamic scheduling and heavy lifting workloads.
 resource "aws_security_group" "primary_clients_sg" {
   # Names the worker node bounds distinctly from the control plane leaders.
-  name = "amaterasu-primary-clients-sg"
+  name = "enytc-primary-clients-sg"
 
   # Clarifies that these are executor nodes running arbitrary Nomad application blocks.
   description = "Allows wide internal traffic for dynamic port allocation by Nomad."
@@ -129,17 +159,41 @@ resource "aws_security_group" "primary_clients_sg" {
   # Tied intimately to the primary VPC foundation.
   vpc_id = module.network_primary.vpc_id
 
-  # Ingress: Allow all VPC internal communications for dynamic application ports.
+  # Ingress: Explicit HashiCorp Data Plane Ports (Zero-Trust Internal)
   ingress {
-    # Since Nomad schedules dynamic ports (e.g. 20000-32000), we must trust
-    # the internal network space natively for service discovery via Consul.
-    description = "Allow unrestrained internal VPC traffic for dynamic Nomad task allocations."
-
-    protocol  = "-1"
-    from_port = 0
-    to_port   = 0
-
-    # Limits trust boundary purely explicitly to the defined IPv4 local space.
+    description = "Consul LAN Gossip (TCP)"
+    protocol    = "tcp"
+    from_port   = 8301
+    to_port     = 8301
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Consul LAN Gossip (UDP)"
+    protocol    = "udp"
+    from_port   = 8301
+    to_port     = 8301
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Nomad Client RPC & Allocation Exec"
+    protocol    = "tcp"
+    from_port   = 4646
+    to_port     = 4648
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  ingress {
+    description = "Boundary Worker Proxy Ingress"
+    protocol    = "tcp"
+    from_port   = 9202
+    to_port     = 9202
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+  # Ingress: Dynamic Allocation Range (Strictly reserved for Envoy Proxies and Traefik)
+  ingress {
+    description = "Nomad Dynamic Allocation Range (Consul Service Mesh Envoys)"
+    protocol    = "tcp"
+    from_port   = 20000
+    to_port     = 32000
     cidr_blocks = ["10.0.0.0/16"]
   }
 
@@ -158,5 +212,5 @@ resource "aws_security_group" "primary_clients_sg" {
     cidr_blocks = [module.network_primary.vpc_cidr_block]
   }
 
-  tags = { Name = "amaterasu-primary-clients-sg" }
+  tags = { Name = "enytc-primary-clients-sg" }
 }

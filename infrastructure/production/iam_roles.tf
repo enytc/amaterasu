@@ -26,7 +26,7 @@ data "aws_iam_policy_document" "ec2_assume_role" {
 # ------------------------------------------------------------------------------
 # Centralized IAM role utilized by both Control Plane and Data Plane nodes.
 resource "aws_iam_role" "hashistack_node" {
-  name = "amaterasu-hashistack-node-role"
+  name = "enytc-hashistack-node-role"
 
   # Auditable description mapping the IAM identity to the physical infrastructure.
   description = "Grants automated discovery rights to HashiStack EC2s for cluster forming."
@@ -34,7 +34,7 @@ resource "aws_iam_role" "hashistack_node" {
   # Attaches the EC2 trusted policy defined above.
   assume_role_policy = data.aws_iam_policy_document.ec2_assume_role.json
 
-  tags = { Name = "amaterasu-hashistack-node-role" }
+  tags = { Name = "enytc-hashistack-node-role" }
 }
 
 # ------------------------------------------------------------------------------
@@ -42,7 +42,7 @@ resource "aws_iam_role" "hashistack_node" {
 # ------------------------------------------------------------------------------
 # The specific permissions letting a node discover its peers through tags natively.
 resource "aws_iam_role_policy" "consul_auto_join" {
-  name = "amaterasu-consul-auto-join-policy"
+  name = "enytc-consul-auto-join-policy"
   role = aws_iam_role.hashistack_node.id
 
   policy = jsonencode({
@@ -65,7 +65,7 @@ resource "aws_iam_role_policy" "consul_auto_join" {
 # The bridging abstraction allowing Terraform ASGs to attach the role hardware-side directly.
 resource "aws_iam_instance_profile" "hashistack_node" {
   # Formal mapping identifying the profile explicitly.
-  name = "amaterasu-hashistack-node-profile"
+  name = "enytc-hashistack-node-profile"
 
   # Links the profile statically to the identity created.
   role = aws_iam_role.hashistack_node.name

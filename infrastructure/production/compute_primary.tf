@@ -8,23 +8,12 @@
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# AMI Data Source (Amazon Linux 2023 - ARM64/Graviton)
+# AMI Data Sources (Native HashiStack Custom Images)
 # ------------------------------------------------------------------------------
-# We dynamically fetch the latest secure Amazon Linux 2023 image for ARM architecture
-# to fully utilize the t4g (Graviton2) cost/performance benefits safely.
-data "aws_ami" "al2023_arm64" {
-  # Mandates the caller fetches the absolute latest available matching image.
-  most_recent = true
-
-  # Validates that we are legitimately sourcing from Amazon.
-  owners = ["amazon"]
-
-  # Filter the name rigidly to match specifically the standard AL2023 minimal package.
-  filter {
-    name   = "name"
-    values = ["al2023-ami-2023.*-arm64"]
-  }
-}
+# We dynamically fetch the latest secure images built by our local Packer pipeline.
+# These AMIs inherently contain all necessary binaries locally, bypassing the
+# need for outbound internet egress completely during scaling events.
+# (Removed data "aws_ami" blocks to enforce deterministic decoupled AMIs)
 
 # ------------------------------------------------------------------------------
 # Server (Control Plane) Launch Template
@@ -32,10 +21,10 @@ data "aws_ami" "al2023_arm64" {
 # Defines the immutable configuration payload for booting new HashiStack leaders.
 resource "aws_launch_template" "primary_servers" {
   # Names the template descriptively for easy version tracking in AWS.
-  name_prefix = "amaterasu-server-template-"
+  name_prefix = "enytc-server-template-"
 
-  # Attaches the dynamically resolved ARM64 Amazon Linux image ID.
-  image_id = data.aws_ami.al2023_arm64.id
+  # Attaches the organically built ARM64 Custom HashiStack Server image ID natively.
+  image_id = var.server_ami_id
 
   # Fulfills user requirement: "Servers will use ec2 3x t4g.small"
   instance_type = "t4g.small"
@@ -57,9 +46,15 @@ resource "aws_launch_template" "primary_servers" {
     }
   }
 
-  # Injects the complex HashiStack bootstrapping logic dynamically via cloud-init.
-  # This base64-encodes the local script so AWS can parse it during instance initialization.
-  user_data = filebase64("${path.module}/scripts/server_bootstrap.sh")
+  # Injects the complex HashiStack bootstrapping logic dynamically via templatefile.
+  # This rigidly binds the newly provisioned RDS and KMS coordinates into the startup routine.
+  user_data = base64encode(templatefile("${path.module}/scripts/server-bootstrap.sh", {
+    db_endpoint           = aws_rds_cluster.hashistack_db.endpoint
+    db_password           = random_password.hashistack_db_root.result
+    kms_boundary_root     = aws_kms_key.boundary_root.key_id
+    kms_boundary_worker   = aws_kms_key.boundary_worker_auth.key_id
+    kms_boundary_recovery = aws_kms_key.boundary_recovery.key_id
+  }))
 
   # Attaches the IAM profile required to survey the AWS API for Consul auto-clustering.
   iam_instance_profile {
@@ -74,7 +69,7 @@ resource "aws_launch_template" "primary_servers" {
     http_put_response_hop_limit = 1
   }
 
-  tags = { Name = "amaterasu-launch-template-servers" }
+  tags = { Name = "enytc-launch-template-servers" }
 }
 
 # ------------------------------------------------------------------------------
@@ -83,15 +78,15 @@ resource "aws_launch_template" "primary_servers" {
 # Provisions and heals the 3 expected control plane instances automatically.
 resource "aws_autoscaling_group" "primary_servers_asg" {
   # Descriptively naming the ASG for CloudWatch dashboard metrics clarity.
-  name = "amaterasu-primary-servers-asg"
+  name = "enytc-primary-servers-asg"
 
   # Bounds the ASG solely within the zero-trust private network layer.
   vpc_zone_identifier = module.network_primary.private_subnet_ids
 
-  # Per requirement: Maintain exactly 3 instances for Raft Consensus quorum.
-  desired_capacity = 3
-  min_size         = 3
-  max_size         = 3
+  # Nomad Control plane expects exactly 3 or 5 for strict Raft Quorum matching
+  desired_capacity    = var.server_min_instances
+  max_size            = var.server_max_instances
+  min_size            = var.server_min_instances
 
   # Hooking up the immutable launch template configuration.
   launch_template {
@@ -103,7 +98,7 @@ resource "aws_autoscaling_group" "primary_servers_asg" {
   # Propagates naming dynamically to every spawned EC2 instance.
   tag {
     key                 = "Name"
-    value               = "amaterasu-primary-server-node"
+    value               = "enytc-primary-server-node"
     propagate_at_launch = true
   }
 }
@@ -113,8 +108,8 @@ resource "aws_autoscaling_group" "primary_servers_asg" {
 # ------------------------------------------------------------------------------
 # Outlines the configuration for the heavy-lifting Nomad nodes.
 resource "aws_launch_template" "primary_clients" {
-  name_prefix = "amaterasu-client-template-"
-  image_id    = data.aws_ami.al2023_arm64.id
+  name_prefix = "enytc-client-template-"
+  image_id    = var.client_ami_id
 
   # Fulfills user requirement: "Clients/Nodes will use ec2 5x t4g.large"
   instance_type = "t4g.large"
@@ -136,8 +131,10 @@ resource "aws_launch_template" "primary_clients" {
     }
   }
 
-  # Injects the worker orchestration execution payload directly into boot.
-  user_data = filebase64("${path.module}/scripts/client_bootstrap.sh")
+  # Injects the worker orchestration execution payload directly into boot natively using templatefile.
+  user_data = base64encode(templatefile("${path.module}/scripts/client-bootstrap.sh", {
+    db_endpoint = aws_rds_cluster.hashistack_db.endpoint # Useful if clients need Waypoint or remote discovery
+  }))
 
   # Applies the shared structural identity so clients can find the server leaders.
   iam_instance_profile {
@@ -151,7 +148,7 @@ resource "aws_launch_template" "primary_clients" {
     http_put_response_hop_limit = 1
   }
 
-  tags = { Name = "amaterasu-launch-template-clients" }
+  tags = { Name = "enytc-launch-template-clients" }
 }
 
 # ------------------------------------------------------------------------------
@@ -159,16 +156,16 @@ resource "aws_launch_template" "primary_clients" {
 # ------------------------------------------------------------------------------
 # Distributes worker resources linearly across the private availability zones.
 resource "aws_autoscaling_group" "primary_clients_asg" {
-  name = "amaterasu-primary-clients-asg"
+  name = "enytc-primary-clients-asg"
 
   # Deploying into our mathematically isolated private bounds.
   vpc_zone_identifier = module.network_primary.private_subnet_ids
 
   # Requirement check: "Clients/Nodes will use ec2 5x"
   # This provides the vast pool of execution contexts across regions.
-  desired_capacity = 5
-  min_size         = 5
-  max_size         = 10 # Allow slight upwards bursting threshold linearly.
+  desired_capacity = var.client_min_instances # Nomad AutoScaler will mutate this up to max
+  min_size         = var.client_min_instances
+  max_size         = var.client_max_instances
 
   launch_template {
     id      = aws_launch_template.primary_clients.id
@@ -177,7 +174,7 @@ resource "aws_autoscaling_group" "primary_clients_asg" {
 
   tag {
     key                 = "Name"
-    value               = "amaterasu-primary-client-node"
+    value               = "enytc-primary-client-node"
     propagate_at_launch = true
   }
 }

@@ -25,7 +25,7 @@ resource "aws_vpc" "this" {
   # Documents the identity and environment of the VPC explicitly via tags.
   tags = {
     # Distinguishes this specific VPC within the overarching AWS account.
-    Name = "amaterasu-secure-vpc-${var.environment}"
+    Name = "enytc-secure-vpc-${var.environment}"
   }
 }
 
@@ -79,7 +79,7 @@ resource "aws_kms_key_policy" "vpc_flow_logs" {
         Resource = "*"
         Condition = {
           ArnEquals = {
-            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/vpc/amaterasu-flow-logs-${var.environment}"
+            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/vpc/enytc-flow-logs-${var.environment}"
           }
         }
       }
@@ -88,7 +88,7 @@ resource "aws_kms_key_policy" "vpc_flow_logs" {
 }
 
 resource "aws_cloudwatch_log_group" "vpc_flow_log" {
-  name              = "/aws/vpc/amaterasu-flow-logs-${var.environment}"
+  name              = "/aws/vpc/enytc-flow-logs-${var.environment}"
   # Checkov CKV_AWS_338: Ensure retention is at least 365 days (1 year)
   retention_in_days = 365
   kms_key_id        = aws_kms_key.vpc_flow_logs.arn
@@ -106,7 +106,7 @@ data "aws_iam_policy_document" "vpc_flow_log_assume_role" {
 }
 
 resource "aws_iam_role" "vpc_flow_log_role" {
-  name               = "amaterasu-vpc-flow-log-role-${var.environment}"
+  name               = "enytc-vpc-flow-log-role-${var.environment}"
   assume_role_policy = data.aws_iam_policy_document.vpc_flow_log_assume_role.json
 }
 
@@ -131,7 +131,7 @@ data "aws_iam_policy_document" "vpc_flow_log_publish" {
 }
 
 resource "aws_iam_role_policy" "vpc_flow_log_publish" {
-  name   = "amaterasu-vpc-flow-log-publish-${var.environment}"
+  name   = "enytc-vpc-flow-log-publish-${var.environment}"
   role   = aws_iam_role.vpc_flow_log_role.id
   policy = data.aws_iam_policy_document.vpc_flow_log_publish.json
 }
@@ -148,7 +148,7 @@ resource "aws_default_security_group" "default" {
   ingress {}
   egress {}
 
-  tags = { Name = "amaterasu-default-sg-blackhole-${var.environment}" }
+  tags = { Name = "enytc-default-sg-blackhole-${var.environment}" }
 }
 
 # ------------------------------------------------------------------------------
@@ -175,7 +175,7 @@ resource "aws_subnet" "public" {
   # Traces the subnet mapping for infrastructure engineers.
   tags = {
     # Names the subnet informatively with its AZ and type.
-    Name = "amaterasu-public-${var.environment}-${var.azs[count.index]}"
+    Name = "enytc-public-${var.environment}-${var.azs[count.index]}"
 
     # Labels the tier for potential dynamic routing tool lookups (like Consul).
     Tier = "Public"
@@ -203,7 +203,7 @@ resource "aws_subnet" "private" {
   # Identifies the strict internal segmentation rules being applied.
   tags = {
     # Labels clearly for operations and debugging to prevent accidental exposure.
-    Name = "amaterasu-private-${var.environment}-${var.azs[count.index]}"
+    Name = "enytc-private-${var.environment}-${var.azs[count.index]}"
 
     # Formalizes the tier identification for programmatic discovery.
     Tier = "Private"
@@ -220,7 +220,7 @@ resource "aws_internet_gateway" "igw" {
 
   # Descriptive tagging to denote the boundary crossing resource.
   tags = {
-    Name = "amaterasu-igw-${var.environment}"
+    Name = "enytc-igw-${var.environment}"
   }
 }
 
@@ -235,7 +235,7 @@ resource "aws_eip" "nat" {
 
   # Explicit label stating its hyper-specific, centralized outbound purpose.
   tags = {
-    Name = "amaterasu-nat-static-eip-${var.environment}"
+    Name = "enytc-nat-static-eip-${var.environment}"
   }
 }
 
@@ -255,7 +255,7 @@ resource "aws_nat_gateway" "central" {
 
   # Expressly marks this component as critical networking infrastructure.
   tags = {
-    Name = "amaterasu-nat-gateway-${var.environment}"
+    Name = "enytc-nat-gateway-${var.environment}"
   }
 
   # Ensures to Terraform that the IGW fundamentally exists before booting the NAT.
@@ -281,7 +281,7 @@ resource "aws_route_table" "public" {
     gateway_id = aws_internet_gateway.igw.id
   }
 
-  tags = { Name = "amaterasu-route-public-${var.environment}" }
+  tags = { Name = "enytc-route-public-${var.environment}" }
 }
 
 # PRIVATE ROUTE TABLE: Funnels outbound requests exclusively via the NAT.
@@ -298,7 +298,7 @@ resource "aws_route_table" "private" {
     nat_gateway_id = aws_nat_gateway.central.id
   }
 
-  tags = { Name = "amaterasu-route-private-${var.environment}" }
+  tags = { Name = "enytc-route-private-${var.environment}" }
 }
 
 # ------------------------------------------------------------------------------
@@ -386,7 +386,7 @@ resource "aws_network_acl" "private_nacl" {
 
   tags = {
     # Distinguishes this rigorous baseline as an active Zero Trust mechanism.
-    Name = "amaterasu-zero-trust-private-nacl-${var.environment}"
+    Name = "enytc-zero-trust-private-nacl-${var.environment}"
   }
 }
 

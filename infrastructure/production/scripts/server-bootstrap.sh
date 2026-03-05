@@ -12,22 +12,11 @@
 set -e
 
 # ------------------------------------------------------------------------------
-# 1. System Preparation & Package Repositories
+# 1. System Identity Retrieval (Air-Gapped Boot)
 # ------------------------------------------------------------------------------
-# Update all native Amazon Linux 2023 packages to patch immediate vulnerabilities.
-yum update -y
-
-# Add the official HashiCorp verification signing key to the trust store.
-rpm --import https://rpm.releases.hashicorp.com/gpg
-
-# Install the official HashiCorp yum repository to fetch signed binaries.
-yum-config-manager --add-repo https://rpm.releases.hashicorp.com/AmazonLinux/hashicorp.repo
-
-# ------------------------------------------------------------------------------
-# 2. Package Installation
-# ------------------------------------------------------------------------------
-# Install all requested core HashiCorp ecosystem binaries at once.
-yum install -y consul vault nomad boundary waypoint jq
+# Because we are using Immutable Infrastructure (Packer AMIs), all binaries
+# (Consul, Vault, Nomad, etc) are already baked functionally into the image.
+# We immediately proceed to dynamically configure the environment at boot.
 
 # Retrieve the VPC internal IPv4 address safely via IMDSv2 (Defending against SSRF).
 TOKEN=$(curl -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
@@ -42,7 +31,7 @@ mkdir -p /opt/consul /etc/consul.d
 # Write the core server JSON configuration.
 cat <<EOF > /etc/consul.d/consul.hcl
 # Identify the logical datacenter this leader node belongs to.
-datacenter = "amaterasu-dc1"
+datacenter = "enytc-dc1"
 
 # Designates this specific agent as a leader-eligible server node rather than a client.
 server = true
@@ -58,10 +47,28 @@ bind_addr = "$LOCAL_IP"
 client_addr = "0.0.0.0"
 
 # Uses cloud auto-join to securely discover the other two leader nodes via EC2 logic natively.
-retry_join = ["provider=aws tag_key=Name tag_value=amaterasu-primary-server-node"]
+retry_join = ["provider=aws tag_key=Name tag_value=enytc-primary-server-node"]
 
 # Configures rigid service mesh connect capabilities inherently.
 connect { enabled = true }
+
+# ------------------------------------------------------------------------------
+# Zero-Trust Internal Cryptography (mTLS Auto-Encrypt)
+# ------------------------------------------------------------------------------
+# Generates the Root CA locally and mandates TLS for all mesh chatter.
+tls {
+  defaults {
+    verify_incoming = true
+    verify_outgoing = true
+  }
+  # Distributes certificates securely to all connected Data Plane worker nodes.
+  internal_rpc {
+    verify_server_hostname = true
+  }
+}
+auto_encrypt {
+  allow_tls = true
+}
 EOF
 
 # Enable and start the Service mesh agent explicitly via SystemD.
@@ -72,9 +79,6 @@ systemctl start consul
 # 4. Vault HA Server Setup (Secrets Management)
 # ------------------------------------------------------------------------------
 mkdir -p /opt/vault /etc/vault.d
-
-# Vault requires mlock to prevent secret leakage to swap memory pages strictly.
-setcap cap_ipc_lock=+ep $(readlink -f $(which vault))
 
 cat <<EOF > /etc/vault.d/vault.hcl
 # Employs Consul as the robust Highly Available storage backend automatically mapped.
@@ -108,7 +112,7 @@ systemctl start vault
 mkdir -p /opt/nomad /etc/nomad.d
 
 cat <<EOF > /etc/nomad.d/nomad.hcl
-datacenter = "amaterasu-dc1"
+datacenter = "enytc-dc1"
 data_dir  = "/opt/nomad"
 
 # Sets up the rigid control plane behavior for consensus parsing.
@@ -131,29 +135,106 @@ systemctl start nomad
 # 6. Boundary HA Controller Setup (Identity-Aware Access)
 # ------------------------------------------------------------------------------
 mkdir -p /opt/boundary /etc/boundary.d
-# A detailed postgresql configuration block would be placed here in production
-# to leverage an AWS RDS PostgreSQL instance. We initialize a mock controller framework.
 
 cat <<EOF > /etc/boundary.d/controller.hcl
-# Configuraing the listener expecting inbound L7 AWS ALB packets.
+# Configuring the listener expecting inbound API traffic.
 listener "tcp" {
   purpose = "api"
   address = "0.0.0.0:9200"
   tls_disable = true
 }
 
+# The clustering port for Controller-to-Controller / Worker-to-Controller gossip.
+listener "tcp" {
+  purpose = "cluster"
+  address = "\$LOCAL_IP:9201"
+  tls_disable = true
+}
+
 # Specifies this node explicitly serves as an authoritative controller.
 controller {
-  name = "amaterasu-primary-controller"
+  name = "enytc-primary-controller-\$LOCAL_IP"
   description = "A core Boundary controller for identity access management."
-  # Production requires a valid database_url targeting RDS.
+  database {
+    url = "postgres://postgres:${db_password}@${db_endpoint}:5432/boundary"
+  }
+}
+
+# Root KMS Key for boundary state encryption
+kms "awskms" {
+  purpose    = "root"
+  kms_key_id = "${kms_boundary_root}"
+}
+
+# Worker Auth KMS Key for handshake encryption
+kms "awskms" {
+  purpose    = "worker-auth"
+  kms_key_id = "${kms_boundary_worker}"
+}
+
+# Recovery KMS Key for break-glass scenarios
+kms "awskms" {
+  purpose    = "recovery"
+  kms_key_id = "${kms_boundary_recovery}"
 }
 EOF
-# Note: boundary requires 'boundary database init' which is manual via terraform local-exec.
+
+# Ensure the boundary systemd service parses the AWS_REGION for the KMS plugins
+cat <<EOF > /etc/systemd/system/boundary.service
+[Unit]
+Description=Boundary Controller
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/boundary server -config=/etc/boundary.d/controller.hcl
+Environment="AWS_REGION=us-east-1"
+User=root
+LimitNOFILE=65536
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable boundary
+# We do not start Boundary immediately here because 'boundary database init' must be run manually FIRST via Terraform local-exec or a one-time script in a cluster. 
 
 # ------------------------------------------------------------------------------
 # 7. Waypoint Server Setup (Internal Developer Dashboard)
 # ------------------------------------------------------------------------------
-# Bootstrapping the Waypoint server binary instance (usually run natively as a docker container).
-# The user asked for "Waypoint: Internal developer dashboard". We initialize the service wrapper.
+mkdir -p /opt/waypoint /etc/waypoint.d
+
+cat <<EOF > /etc/waypoint.d/server.hcl
+# Waypoint Server HA Configuration
+url = "https://$LOCAL_IP:9701"
+
+server {
+  address = "0.0.0.0:9701"
+  
+  # Connect Waypoint to the identical High-Availability DB natively
+  db {
+    address = "postgres://postgres:${db_password}@${db_endpoint}:5432/boundary?sslmode=disable"
+  }
+}
 EOF
+
+cat <<EOF > /etc/systemd/system/waypoint.service
+[Unit]
+Description=Waypoint Server
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/waypoint server run -config=/etc/waypoint.d/server.hcl -accept-tos
+User=root
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable waypoint
+# systemctl start waypoint # Similarly deferred until DB initialization.

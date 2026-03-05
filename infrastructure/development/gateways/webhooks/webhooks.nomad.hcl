@@ -45,7 +45,7 @@ job "gateways-webhooks" {
       # Pass constraints and specs required by Docker logic.
       config {
         # Targets the exact local development image requested.
-        image = "amaterasu:dev"
+        image = "enytc:dev"
 
         # Links the container listening port block labelled 'http'.
         ports = ["http"]

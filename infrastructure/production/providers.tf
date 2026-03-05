@@ -23,6 +23,18 @@ terraform {
       # Version locking guarantees that API changes do not unexpectedly break our infra.
       version = "~> 5.0"
     }
+    vault = {
+      source  = "hashicorp/vault"
+      version = "~> 3.24"
+    }
+    nomad = {
+      source  = "hashicorp/nomad"
+      version = "~> 2.1"
+    }
+    consul = {
+      source  = "hashicorp/consul"
+      version = "~> 2.20"
+    }
   }
 }
 
