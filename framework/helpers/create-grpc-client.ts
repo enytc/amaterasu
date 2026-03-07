@@ -144,7 +144,7 @@ export const createGrpcClient = async <T = any>(options: GrpcClientOptions): Pro
     channelOptions,
   );
 
-  const defaultTimeoutMs = options.timeoutMs ?? 5000;
+  const defaultTimeoutMs = options.timeoutMs ?? 30000;
 
   // 5. Wrap the client in a Proxy to automatically promisify methods and inject deadlines
   const handler = {

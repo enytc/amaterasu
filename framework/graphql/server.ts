@@ -22,8 +22,8 @@ import { createPubSub } from '@framework/dependencies/pubsub';
 import { authDirectiveTransformer, roleDirectiveTransformer } from '@framework/graphql/directives';
 import { getHealthStatus } from '@framework/graphql/health-check';
 import { getAuthKeys } from '@framework/helpers/auth-keys';
-import { maskData } from '@framework/helpers/mask-data';
 import { verifyJWS } from '@framework/helpers/jws';
+import { maskData } from '@framework/helpers/mask-data';
 import { throwGraphQLError } from '@framework/helpers/throw-graphql-error';
 import { createPublisher } from '@framework/kafka/consumer';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -43,8 +43,8 @@ import { useServer } from 'graphql-ws/use/ws';
 import helmet from 'helmet';
 import http from 'http';
 import path from 'path';
-import { createClient, RedisClientType } from 'redis';
 import { RedisStore } from 'rate-limit-redis';
+import { createClient, RedisClientType } from 'redis';
 import { WebSocketServer } from 'ws';
 
 /**
@@ -227,13 +227,38 @@ export class GraphqlServer {
     if (config.core.environment.isProd) {
       this.rateLimitClient = createClient({
         url: config.data.redis.rateLimit,
+        socket: {
+          connectTimeout: 10000,
+          keepAlive: true,
+          keepAliveInitialDelay: 5000,
+          reconnectStrategy: (retries: number) => {
+            const delay = Math.min(Math.pow(2, retries) * 50, 5000);
+            const jitter = Math.random() * 0.4 + 0.8;
+            return delay * jitter;
+          },
+        },
       });
 
       this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Client Error'));
 
-      await this.rateLimitClient.connect();
+      this.rateLimitClient.on('ready', () => {
+        this.context.logger.info('Connected to Rate Limit Redis');
 
-      this.context.logger.info('Connected to Rate Limit Redis');
+        // Start manual heartbeat to prevent idle timeouts.
+        const heartbeatInterval = setInterval(async () => {
+          if (this.rateLimitClient?.isOpen) {
+            try {
+              await this.rateLimitClient.ping();
+            } catch (error) {
+              this.context.logger.error(error, 'Rate Limit Redis heartbeat failed');
+            }
+          } else {
+            clearInterval(heartbeatInterval);
+          }
+        }, 30000);
+      });
+
+      await this.rateLimitClient.connect();
     }
 
     this.applyMiddlewares();

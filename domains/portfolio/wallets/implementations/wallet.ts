@@ -4,11 +4,11 @@ import { PrismaClient, WalletGroupType, WalletStatus, WalletType } from '@prisma
 // Application imports
 import type { Context } from '@framework/interfaces/context'; // Global dependency container.
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base logic classes.
-import { KMSType, IKMSProvider } from '@shared/adapters/kms/interface';
+import { createKMSProvider } from '@shared/adapters/kms/factory';
+import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface';
+import { createWalletProvider } from '@shared/adapters/wallet/factory';
 import { CreatedWallet, IWalletProvider } from '@shared/adapters/wallet/interface'; // Unified wallet representation from provider.
 import { generateHashedContext } from '@shared/helpers/hashed-context';
-import { createWalletProvider } from '@shared/adapters/wallet/factory';
-import { createKMSProvider } from '@shared/adapters/kms/factory';
 
 /**
  * VaultParams Type
@@ -70,38 +70,58 @@ export class WalletImplementation extends Implementation<Context> {
    * @returns The local database ID of the created wallet group, or null if it already exists.
    */
   public async createWalletGroup(type: WalletGroupType): Promise<string | null> {
+    // Ensure the wallet provider is initialized before proceeding.
     if (!this.walletProvider) {
       throw new Error('Wallet provider is not initialized in context');
     }
 
-    this.context.logger.info({ type }, 'Checking for existing wallet group ID in provider...');
+    this.context.logger.info({ type }, 'Synchronizing wallet group ID between provider and database...');
 
     // 1. Check if the wallet group already exists in the provider.
+    // WHY: We need to avoid duplicate group creation in external providers like Magic.
     const existingWalletGroupId = await this.walletProvider.getWalletGroupId(type);
 
+    let targetWalletGroupId: string;
+
     if (existingWalletGroupId) {
-      this.context.logger.warn({ type, existingWalletGroupId }, 'Wallet group already exists in provider, skipping creation.');
-      return null;
+      // If it exists, we reuse the existing ID instead of creating a new one.
+      this.context.logger.warn({ type, existingWalletGroupId }, 'Wallet group already exists in provider, skipping provider creation.');
+      targetWalletGroupId = existingWalletGroupId;
+    } else {
+      // 2. Request the creation of a new wallet group in the provider if it doesn't exist.
+      this.context.logger.info({ type }, 'Creating new wallet group in provider...');
+      const result = await this.walletProvider.createWalletGroup(type);
+      targetWalletGroupId = result.id;
+      this.context.logger.info({ type, walletGroupId: targetWalletGroupId }, 'Wallet group created in provider');
     }
 
-    this.context.logger.info({ type }, 'Creating new wallet group in provider...');
+    // 3. Before creating the local record, check if it already exists in the database.
+    // WHY: Prevents unique constraint violations and ensures local idempotency.
+    const existingWalletGroup = await this.prisma.walletGroups.findFirst({
+      where: {
+        walletGroupId: targetWalletGroupId,
+        type,
+      },
+    });
 
-    // 2. Request the creation of a new wallet group in the provider.
-    const result = await this.walletProvider.createWalletGroup(type);
+    if (existingWalletGroup) {
+      this.context.logger.info({ id: existingWalletGroup.id, type }, 'Wallet group record already exists in local database');
+      return existingWalletGroup.id;
+    }
 
-    this.context.logger.info({ type, walletGroupId: result.id }, 'Wallet group created in provider, persisting to local database...');
+    this.context.logger.info({ type, walletGroupId: targetWalletGroupId }, 'Persisting wallet group record to local database...');
 
-    // 3. Persist the new wallet group record in the local database.
+    // 4. Persist the wallet group record in the local database.
     const walletGroup = await this.prisma.walletGroups.create({
       data: {
-        walletGroupId: result.id,
+        walletGroupId: targetWalletGroupId,
         type,
       },
     });
 
     this.context.logger.info({ id: walletGroup.id, type }, 'Wallet group record successfully persisted');
 
-    // 4. Return the ID of the newly created local record.
+    // 5. Return the ID of the local record (new or existing).
     return walletGroup.id;
   }
 

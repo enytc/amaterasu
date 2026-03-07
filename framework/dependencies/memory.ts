@@ -81,6 +81,21 @@ export class MemoryDatabase implements IMemoryDatabase {
 
     this.client.on('ready', () => {
       this.context.logger.info('Redis client ready to receive commands');
+
+      // Start a manual heartbeat every 30s to prevent idle timeouts.
+      // WHY: Some L7 proxies/load balancers close idle connections. A protocol-level PING
+      // ensures the connection is seen as active.
+      const heartbeatInterval = setInterval(async () => {
+        if (this.client.isOpen) {
+          try {
+            await this.client.ping();
+          } catch (error) {
+            this.context.logger.error(error, 'Redis heartbeat failed');
+          }
+        } else {
+          clearInterval(heartbeatInterval);
+        }
+      }, 30000);
     });
 
     this.client.on('reconnecting', () => {

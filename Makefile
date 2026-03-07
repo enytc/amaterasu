@@ -36,7 +36,7 @@ NAMESPACE ?= amaterasu
 
 # --- Phony Targets Definition ---
 # Declares targets that are abstract actions, not physical files.
-.PHONY: help editor setup start expose export-envs status open-ui clean deps clean-deps \
+.PHONY: help editor setup generate-jws-keys start expose export-envs status open-ui clean deps clean-deps \
         test build build-image lint fmt type-check count-lines \
         aggregate-locales aggregate-models prisma-generate prisma-migrate \
         tunnel info
@@ -60,6 +60,9 @@ editor: ## Open the project in VS Code with the correct workspace context
 setup: ## Initialize the environment: generate keys, configs, and DB schema
 	@./framework/scripts/setup.sh
 
+generate-jws-keys: ## Generate properly formatted JWS RSA keys for .env.development
+	@npx tsx ./framework/scripts/generate-jws-keys.ts
+
 start: ## Start the application stack (Docker Compose)
 	@docker compose up
 
@@ -73,7 +76,7 @@ status: ## Show the status of the application stack
 	@docker compose ps
 
 open-ui: ## Open the Traefik dashboard
-	@python3 -m webbrowser "http://localhost:8081" || xdg-open "http://localhost:8081" || open "http://localhost:8081"
+	@python3 -m webbrowser "http://localhost:8085" || xdg-open "http://localhost:8085" || open "http://localhost:8085"
 
 deps: ## Install Node.js dependencies
 	@echo "Installing dependencies..."

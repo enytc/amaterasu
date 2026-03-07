@@ -100,6 +100,8 @@ const globalErrorHandler = (error: Error) => {
   logger.error(error, 'An error occured in the main entrypoint');
 
   captureException(error);
+
+  process.exit(1);
 };
 
 main().catch(globalErrorHandler);

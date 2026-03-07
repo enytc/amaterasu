@@ -137,13 +137,13 @@ export class KafkaConsumer implements IKafkaConsumer {
       groupId: this.groupId, // Defines the consumer group for balancing partitions.
       allowAutoTopicCreation: config.core.environment.isDev ? true : false, // CRITICAL: Disable auto-creation in Prod to prevent accidents.
       maxInFlightRequests: 5, // Increased to allow concurrent heartbeats/metadata requests while maintaining processing flow.
-      sessionTimeout: 30000, // Wait up to 30s before considering a consumer dead.
-      rebalanceTimeout: 60000, // Allow up to 60s for the group to rebalance.
+      sessionTimeout: 60000, // Wait up to 60s before considering a consumer dead (increased for resilience).
+      rebalanceTimeout: 120000, // Allow up to 120s for the group to rebalance (increased for resilience).
       retry: {
         retries: Number.MAX_SAFE_INTEGER, // Infinite retries for connection issues to ensure the service recovers.
       },
       readUncommitted: false, // ISOLATION LEVEL: 'read_committed'. Only read messages from committed transactions.
-      heartbeatInterval: 3000, // Frequent heartbeats to detect failures quickly (default 3s).
+      heartbeatInterval: 6000, // Frequent heartbeats to detect failures quickly (increased proportionally to sessionTimeout).
     });
 
     await this.consumer.connect(); // Perform the network connection.

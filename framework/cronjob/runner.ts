@@ -2,6 +2,7 @@
 import config from '@config/configuration'; // Import global configuration.
 import { captureException, createCronJobCheckIn, flushErrors, markCronJobAsFailed, markCronJobAsSuccess, wrapCronJob } from '@framework/dependencies/error-reporter'; // Sentry integration for monitoring.
 import { createMemoryDatabase } from '@framework/dependencies/memory'; // Redis client factory.
+import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Checkpoint helper.
 import { formatToServicePath } from '@framework/helpers/format-service-name'; // Helper for service path resolution.
 import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Interface for Kafka consumer/publisher.
 import { Context } from '@framework/interfaces/context'; // Type definition for the application context.
@@ -9,14 +10,10 @@ import { ICronJob } from '@framework/interfaces/cronjob'; // Interface for the C
 import { IMemoryDatabase } from '@framework/interfaces/memory'; // Interface for Redis/KV store.
 import { createPublisher } from '@framework/kafka/consumer'; // Factory to create Kafka publisher.
 import { createDependencies } from '@shared/dependencies'; // Factory to load shared dependencies.
-import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Checkpoint helper.
 
 // Module imports
-import cron, { ScheduledTask, TaskOptions } from 'node-cron'; // Cron scheduling library.
+import cron, { NodeCron, ScheduledTask, TaskOptions } from 'node-cron'; // Cron scheduling library.
 import path from 'path'; // Node.js path module.
-
-// Wrap cron with Sentry instrumentation for automatic check-in monitoring.
-const cronWithCheckIn = wrapCronJob(cron);
 
 /**
  * CronJobRunner Class
@@ -27,6 +24,7 @@ class CronJobRunner {
   private readonly context: Context; // Application context (logger, db, etc.).
   private readonly lockingDatabase: IMemoryDatabase; // Dedicated Redis client for distributed locking.
   private readonly checkpoint: CronJobCheckpoint; // Checkpoint helper for state persistence.
+  private readonly cron: NodeCron; // The (potentially instrumented) cron instance.
   private jobs: ScheduledTask[] = []; // List of active local cron tasks.
   private publisher: IKafkaConsumer | null = null; // Kafka publisher instance (singleton per runner).
 
@@ -34,11 +32,13 @@ class CronJobRunner {
    * Initializes the runner with context.
    * @param context The application context containing dependencies like MemoryDatabase.
    * @param lockingDatabase Dedicated Redis client for distributed locking.
+   * @param cron NodeCron instance (instrumented or raw).
    */
-  constructor(context: Context, lockingDatabase: IMemoryDatabase) {
+  constructor(context: Context, lockingDatabase: IMemoryDatabase, cron: NodeCron) {
     this.context = context;
     this.lockingDatabase = lockingDatabase;
     this.checkpoint = new CronJobCheckpoint(lockingDatabase);
+    this.cron = cron;
   }
 
   /**
@@ -47,7 +47,7 @@ class CronJobRunner {
    */
   public async schedule(job: ICronJob) {
     // Validate the cron syntax to prevent runtime crashes.
-    const cronValidation = cronWithCheckIn.validate(job.schedule);
+    const cronValidation = this.cron.validate(job.schedule);
 
     if (!cronValidation) {
       const errorMessage = `Invalid cron schedule: ${job.schedule}`;
@@ -169,7 +169,7 @@ class CronJobRunner {
     };
 
     // Schedule the wrapped handler with node-cron.
-    const scheduledJob = cronWithCheckIn.schedule(job.schedule, jobHandler, options);
+    const scheduledJob = this.cron.schedule(job.schedule, jobHandler, options);
     this.jobs.push(scheduledJob);
 
     this.context.logger.info(`Job scheduled with schedule: ${job.schedule}`);
@@ -259,7 +259,12 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
     context = { ...context, memoryDatabase };
   }
 
-  const cronJobRunner = new CronJobRunner(context, lockingDatabase);
+  // Wrap cron with Sentry instrumentation ONLY when creating an actual runner instance.
+  // WHY: This prevents "Skipping Sentry Cron instrumentation" debug logs from appearing
+  // in services that do not actually run cron jobs (but import the runner module).
+  const cronWithCheckIn = wrapCronJob(cron);
+
+  const cronJobRunner = new CronJobRunner(context, lockingDatabase, cronWithCheckIn);
 
   // Schedule the job.
   await cronJobRunner.schedule(cronJob);

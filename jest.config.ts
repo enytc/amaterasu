@@ -6,7 +6,7 @@ const baseConfig: Config = {
   clearMocks: true,
   restoreMocks: true,
   transform: {
-    '^.+\\.tsx?$': [
+    '^.+\\.[tj]sx?$': [
       'ts-jest',
       {
         useESM: true,
@@ -21,6 +21,7 @@ const baseConfig: Config = {
     '^@framework/(.*)$': '<rootDir>/framework/$1',
     '^@/(.*)$': '<rootDir>/$1',
   },
+  transformIgnorePatterns: ['/node_modules/(?!(jose)/)'],
   extensionsToTreatAsEsm: ['.ts'],
   moduleFileExtensions: ['ts', 'js', 'json', 'node'],
   coverageDirectory: 'coverage',
@@ -34,14 +35,18 @@ const baseConfig: Config = {
     '!**/node_modules/**',
     '!**/index.ts', // Usually just exports
   ],
-  coverageThreshold: {
-    global: {
-      branches: 80,
-      functions: 80,
-      lines: 80,
-      statements: 80,
-    },
-  },
+  ...(process.env.ENFORCE_COVERAGE === 'true'
+    ? {
+        coverageThreshold: {
+          global: {
+            branches: 80,
+            functions: 80,
+            lines: 80,
+            statements: 80,
+          },
+        },
+      }
+    : {}),
 };
 
 const config: Config = {

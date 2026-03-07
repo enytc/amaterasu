@@ -64,11 +64,11 @@ export const createPubSub = (context: Context): RedisPubSub => {
   });
 
   publisher.on('close', () => {
-    context.logger.warn('Disconnected from Redis publisher. Subscriptions will not emit.');
+    context.logger.debug('Disconnected from Redis publisher. Subscriptions will not emit.');
   });
 
   publisher.on('reconnecting', (time: number) => {
-    context.logger.info({ delay: time }, 'Reconnecting to Redis publisher...');
+    context.logger.debug({ delay: time }, 'Reconnecting to Redis publisher...');
   });
 
   publisher.on('error', (err) => {
@@ -84,11 +84,11 @@ export const createPubSub = (context: Context): RedisPubSub => {
   });
 
   subscriber.on('close', () => {
-    context.logger.warn('Disconnected from Redis subscriber. Clients will miss events.');
+    context.logger.debug('Disconnected from Redis subscriber. Clients will miss events.');
   });
 
   subscriber.on('reconnecting', (time: number) => {
-    context.logger.info({ delay: time }, 'Reconnecting to Redis subscriber...');
+    context.logger.debug({ delay: time }, 'Reconnecting to Redis subscriber...');
   });
 
   subscriber.on('error', (err) => {

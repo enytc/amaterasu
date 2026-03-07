@@ -21,18 +21,83 @@ services:
       # The main entrypoint for the application
       - "8080:80"
       # The Traefik dashboard
-      - "8081:8080"
+      - "8085:8080"
     volumes:
       # Allows Traefik to listen to Docker events for dynamic configuration
       - /var/run/docker.sock:/var/run/docker.sock:ro
     deploy:
       resources:
         limits:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
         reservations:
-          cpus: '0.05'
+          cpus: "0.05"
           memory: 64M
+
+  # ----------------------------------------------------------------------------
+  # Data Infrastructure: Redpanda
+  # ----------------------------------------------------------------------------
+  # Redpanda is a Kafka-compatible event streaming platform.
+  # It is designed specifically for performance and low latency.
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp 1
+      - --memory 1G
+      - --reserve-memory 0M
+      - --node-id 0
+      - --check=false
+      - --kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://redpanda:29092,OUTSIDE://localhost:9092
+      - --pandaproxy-addr 0.0.0.0:8082
+      - --advertise-pandaproxy-addr localhost:8082
+      - --schema-registry-addr 0.0.0.0:8081
+      - --rpc-addr 0.0.0.0:33145
+      - --advertise-rpc-addr redpanda:33145
+    ports:
+      - "9092:9092"
+      - "8081:8081"
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2G
+        reservations:
+          cpus: "0.2"
+          memory: 512M
+
+  # ----------------------------------------------------------------------------
+  # Data Infrastructure: Redpanda Console
+  # ----------------------------------------------------------------------------
+  # Web UI for managing and monitoring Redpanda/Kafka.
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:latest
+    environment:
+      - KAFKA_BROKERS=redpanda:29092
+      - KAFKA_SCHEMAREGISTRY_ENABLED=true
+      - KAFKA_SCHEMAREGISTRY_URLS=http://redpanda:8081
+    ports:
+      - "8888:8080"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.2"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
 
   # ----------------------------------------------------------------------------
   # Gateways: GraphQL
@@ -54,13 +119,14 @@ services:
       - "traefik.http.services.graphql.loadbalancer.server.port=80"
     depends_on:
       - traefik
+      - redpanda
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
   # ----------------------------------------------------------------------------
@@ -84,13 +150,14 @@ services:
       - "traefik.http.services.webhooks.loadbalancer.server.port=80"
     depends_on:
       - traefik
+      - redpanda
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
   # ----------------------------------------------------------------------------
@@ -109,144 +176,168 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
   # ----------------------------------------------------------------------------
   # Wallets: Consumers
   # ----------------------------------------------------------------------------
 
-  1-entrypoint:
+  "1-entrypoint":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.1-entrypoint
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  2-create-account-wallet:
+  "2-create-account-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.2-create-account-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  3-create-account-blockchain-wallet:
+  "3-create-account-blockchain-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.3-create-account-blockchain-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  4-update-account-wallet:
+  "4-update-account-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.4-update-account-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  5-create-vault-wallet:
+  "5-create-vault-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.5-create-vault-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  6-create-vault-blockchain-wallet:
+  "6-create-vault-blockchain-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.6-create-vault-blockchain-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
-  7-update-vault-wallet:
+  "7-update-vault-wallet":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.wallets.consumers.7-update-vault-wallet
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
 
   # ----------------------------------------------------------------------------
   # Vaults: Consumers
   # ----------------------------------------------------------------------------
 
-  8-create-vault:
+  "8-create-vault":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
       - SERVICE_NAME=domains.portfolio.vaults.consumers.create-vault
+    depends_on:
+      redpanda:
+        condition: service_healthy
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 512M
         reservations:
-          cpus: '0.1'
+          cpus: "0.1"
           memory: 128M
