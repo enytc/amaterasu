@@ -60,31 +60,26 @@ editor: ## Open the project in VS Code with the correct workspace context
 setup: ## Initialize the environment: generate keys, configs, and DB schema
 	@./framework/scripts/setup.sh
 
-start: ## Start the Nomad agent in development mode
-	@sudo nomad agent -dev \
-	  -bind 0.0.0.0 \
-	  -network-interface='{{ GetDefaultInterfaces | attr "name" }}'
+start: ## Start the application stack (Docker Compose)
+	@docker compose up
 
-expose: ## Expose the Nomad address environment variable (Note: Run via 'eval $(make expose)')
-	@echo "export NOMAD_ADDR=http://localhost:4646"
+stop: ## Stop the application stack
+	@docker compose down
 
-export-envs: ## Export a .env file to JSON (e.g., make export-envs file=.env)
-	@if [ -z "$(file)" ]; then echo "Error: Please provide a file parameter (e.g., make export-envs file=.env)"; exit 1; fi
-	@node -e 'const fs=require("fs"); const util=require("util"); console.log(JSON.stringify(util.parseEnv(fs.readFileSync(process.argv[1], "utf8")), null, 2))' $(file)
+status: ## Show the status of the application stack
+	@docker compose ps
 
-status: ## Show nomad node status
-	@nomad node status
-
-open-ui: ## Open the Nomad UI in the default browser
-	@python3 -m webbrowser "http://localhost:4646/ui" || xdg-open "http://localhost:4646/ui" || open "http://localhost:4646/ui"
+open-ui: ## Open the Traefik dashboard
+	@python3 -m webbrowser "http://localhost:8081" || xdg-open "http://localhost:8081" || open "http://localhost:8081"
 
 deps: ## Install Node.js dependencies
 	@echo "Installing dependencies..."
 	npm install
 
-clean: ## Remove build artifacts (dist/)
+clean: ## Remove build artifacts (dist/) and stop docker-compose
 	@echo "Cleaning artifacts..."
 	@rm -rf dist
+	@docker compose down -v
 	@echo "✅ Clean complete"
 
 clean-deps: ## Nuke dependencies: removes node_modules and lockfiles
@@ -118,7 +113,7 @@ build: ## Compile and bundle the application for production (esbuild)
 
 build-image: ## Build the local Docker image for Nomad dev
 	@echo "Building Docker image $(APP_NAME):dev..."
-	docker build -t amaterasu:dev .
+	@docker build -f .devcontainer/Dockerfile -t amaterasu:dev .
 	@echo "✅ Image build complete"
 
 # --- Data & Schema Management ---

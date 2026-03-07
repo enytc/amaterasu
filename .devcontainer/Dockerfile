@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_ENV=development
-
 # Development image
 FROM node:22.19.0-bookworm-slim
 
-ENV NODE_ENV=$NODE_ENV
+ENV NODE_ENV=development
 
 WORKDIR /usr/src/app
 

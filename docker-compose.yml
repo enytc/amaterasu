@@ -1,0 +1,70 @@
+# ==============================================================================
+# AMATERASU DOCKER COMPOSE CONFIGURATION
+# ==============================================================================
+# This file orchestrates the local development environment using Docker Compose.
+# It manages the Traefik reverse proxy and the gateway services (GraphQL, Webhooks).
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # ----------------------------------------------------------------------------
+  # Reverse Proxy: Traefik
+  # ----------------------------------------------------------------------------
+  # Traefik acts as the central ingress, routing requests to services based on
+  # path prefixes (/graphql, /webhooks).
+  traefik:
+    image: traefik:v3.6
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      # The main entrypoint for the application
+      - "8080:80"
+      # The Traefik dashboard
+      - "8081:8080"
+    volumes:
+      # Allows Traefik to listen to Docker events for dynamic configuration
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  # ----------------------------------------------------------------------------
+  # Gateways: GraphQL
+  # ----------------------------------------------------------------------------
+  # Provides the GraphQL API for the Amaterasu ecosystem.
+  graphql:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=graphql
+      - SERVICE_NAME=gateways.graphql
+      - GATEWAY_NAME=graphql
+      - PORT=80
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.graphql.rule=PathPrefix(`/graphql`)"
+      - "traefik.http.services.graphql.loadbalancer.server.port=80"
+    depends_on:
+      - traefik
+
+  # ----------------------------------------------------------------------------
+  # Gateways: Webhooks
+  # ----------------------------------------------------------------------------
+  # Provides the Webhooks gateway for third-party integrations.
+  webhooks:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=rest
+      - SERVICE_NAME=gateways.webhooks
+      - GATEWAY_NAME=webhooks
+      - PORT=80
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.webhooks.rule=PathPrefix(`/webhooks`)"
+      - "traefik.http.services.webhooks.loadbalancer.server.port=80"
+    depends_on:
+      - traefik
