@@ -1,12 +1,20 @@
 // Application imports
 import { graphqlConfig } from '@framework/graphql/configuration';
 import { generateUUID } from '@framework/helpers/uuid';
+import { systemConfig } from '@framework/system/configuration';
 
 // Module imports
-import { readdir, readFile } from 'fs/promises';
 import type { JSONWebKeySet, JWTPayload } from 'jose';
-import { calculateJwkThumbprint, createLocalJWKSet, decodeJwt, exportJWK, importPKCS8, importSPKI, jwtVerify, SignJWT } from 'jose';
-import { join } from 'path';
+import {
+  calculateJwkThumbprint,
+  createLocalJWKSet,
+  decodeJwt,
+  exportJWK,
+  importPKCS8,
+  importSPKI,
+  jwtVerify,
+  SignJWT,
+} from 'jose';
 
 type Key = Awaited<ReturnType<typeof importPKCS8>>;
 
@@ -16,63 +24,32 @@ let cachedJWKS: JSONWebKeySet | null = null;
 
 /**
  * Retrieves the private key for signing JWS tokens.
- * Attempts to load from multiple locations.
+ * Uses the raw RSA private key (PEM format) from environment variables.
  *
  * @returns {Promise<Key>} The private key.
- * @throws {Error} If the private key cannot be found.
+ * @throws {Error} If the private key cannot be imported.
  */
 const getPrivateKey = async (): Promise<Key> => {
   if (cachedPrivateKey) {
     return cachedPrivateKey;
   }
 
-  const paths = ['/vault/secrets/jws-private.pem', './jws-private.pem'];
-
-  for (const path of paths) {
-    try {
-      const content = await readFile(path, 'utf-8');
-      cachedPrivateKey = await importPKCS8(content, 'RS256', { extractable: true });
-      return cachedPrivateKey;
-    } catch {
-      continue;
-    }
+  try {
+    // Import the PKCS#8 key directly from the string
+    cachedPrivateKey = await importPKCS8(systemConfig.jws.privateKey, 'RS256', { extractable: true });
+    return cachedPrivateKey;
+  } catch (error) {
+    throw new Error(`Failed to import JWS private key: ${(error as Error).message}`);
   }
-
-  throw new Error('Private key not found');
 };
 
 /**
- * Retrieves all public keys for verifying JWS tokens.
- * Scans directories for files matching 'public*.pem'.
+ * Retrieves the public key for verifying JWS tokens.
  *
  * @returns {Promise<string[]>} List of public key contents.
- * @throws {Error} If no public keys are found.
  */
 const getPublicKeys = async (): Promise<string[]> => {
-  const searchPaths = ['/vault/secrets', '.'];
-  const keys: string[] = [];
-
-  for (const dir of searchPaths) {
-    try {
-      const files = await readdir(dir);
-      const publicKeys = files.filter((file) => file.startsWith('jws-public') && file.endsWith('.pem'));
-
-      if (publicKeys.length === 0) continue;
-
-      for (const file of publicKeys) {
-        const content = await readFile(join(dir, file), 'utf-8');
-        keys.push(content);
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  if (keys.length === 0) {
-    throw new Error('Public keys not found');
-  }
-
-  return keys;
+  return [systemConfig.jws.publicKey];
 };
 
 /**
@@ -90,6 +67,7 @@ export const getJWKS = async (): Promise<JSONWebKeySet> => {
 
   for (const pem of publicKeys) {
     try {
+      // Import the SPKI key directly from the string
       const key = await importSPKI(pem, 'RS256', { extractable: true });
       const jwk = await exportJWK(key);
       jwk.kid = await calculateJwkThumbprint(jwk, 'sha256');
