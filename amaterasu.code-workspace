@@ -2,36 +2,32 @@
   "folders": [
     {
       "name": "Root",
-      "path": ".",
+      "path": "."
     },
     {
       "name": "Configuration",
-      "path": "./config",
+      "path": "./config"
     },
     {
       "name": "Gateways",
-      "path": "./gateways",
+      "path": "./gateways"
     },
     {
       "name": "Domains",
-      "path": "./domains",
+      "path": "./domains"
     },
     {
       "name": "Shared",
-      "path": "./shared",
+      "path": "./shared"
     },
     {
       "name": "Scripts",
-      "path": "./framework/scripts",
-    },
-     {
-      "name": "Infrastructure",
-      "path": "./framework/infrastructure",
+      "path": "./framework/scripts"
     },
     {
       "name": "Framework",
-      "path": "./framework",
-    },
+      "path": "./framework"
+    }
   ],
   "settings": {
     "window.zoomLevel": 0,

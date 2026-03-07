@@ -21,7 +21,7 @@ Our architecture is strictly decoupled:
 
 Our routing and naming are strictly tied to the filesystem. When a service boots, the framework dynamically loads files based on their path.
 
-For example, a service named `domains.system.consumers.dead-letters-processor` directly maps to `/domains/system/consumers/dead-letters-processor.ts`.
+For example, a service named `framework.system.consumers.dead-letters-processor` directly maps to `/framework/system/consumers/dead-letters-processor.ts`.
 
 ```text
 /amaterasu
@@ -254,8 +254,8 @@ export default class InternalService implements IGrpcService {
 
 ```json
 {
-  "domains": {
-    "example": {
+  "framework": {
+    "system": {
       "errors": {
         "notFound": "The requested data was not found."
       }

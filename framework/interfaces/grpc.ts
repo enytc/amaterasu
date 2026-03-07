@@ -32,7 +32,7 @@ export interface IGrpcService {
 
   /**
    * List of paths to the proto files this service implements.
-   * e.g., ['domains/system/protos/hello']
+   * e.g., ['framework/system/protos/hello']
    */
   readonly useProtos: Array<string>;
 

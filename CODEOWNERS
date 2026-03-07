@@ -56,7 +56,7 @@
 # strictly owned by @chrisenytc.
 
 # Core System Orchestration (Dead-letters, event archiving, schema resets)
-/domains/system/                            @chrisenytc
+/framework/system/                           @chrisenytc
 
 # Custodial Wallet Infrastructure (High Security Risk)
 /domains/portfolio/wallets/                 @chrisenytc

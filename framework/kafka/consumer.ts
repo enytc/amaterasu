@@ -16,7 +16,6 @@ import { CompressionTypes, Consumer, ConsumerSubscribeTopics, Kafka, logCreator,
 import path from 'path'; // Node.js built-in module for handling file paths.
 import { ConnectionOptions } from 'tls'; // Node TLS Connection Options
 
-
 /**
  * KafkaConsumer Class
  * Implements a production-ready, battle-tested Kafka consumer and producer wrapper.

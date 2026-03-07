@@ -7,10 +7,10 @@
     "ghcr.io/devcontainers/features/common-utils:2": {
       "installZsh": true,
       "installOhMyZsh": true,
-      "upgradePackages": true,
+      "upgradePackages": true
     },
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
-    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "customizations": {
     "vscode": {
@@ -41,10 +41,10 @@
         "terminal.integrated.defaultProfile.linux": "zsh",
         "terminal.integrated.profiles.linux": {
           "zsh": {
-            "path": "/usr/bin/zsh",
-          },
-        },
-      },
+            "path": "/usr/bin/zsh"
+          }
+        }
+      }
     },
     "zed": {
       "extensions": [
@@ -62,35 +62,35 @@
         "codeowners",
         "html",
         "css",
-        "json",
+        "json"
       ],
       "settings": {
         "autosave": "on_focus_change",
         "terminal": {
           "shell": {
-            "program": "zsh",
-          },
+            "program": "zsh"
+          }
         },
         "languages": {
           "TypeScript": {
             "formatter": {
               "external": {
                 "command": "npx prettier",
-                "arguments": ["--stdin-filepath", "{buffer_path}"],
-              },
-            },
-          },
-        },
-      },
-    },
+                "arguments": ["--stdin-filepath", "{buffer_path}"]
+              }
+            }
+          }
+        }
+      }
+    }
   },
   "forwardPorts": [],
   "postCreateCommand": "git config --global --add safe.directory /workspaces/amaterasu && ./framework/scripts/dev-setup.sh",
   "remoteUser": "root",
   "containerEnv": {
     "SHELL": "/usr/bin/zsh",
-    "NODE_ENV": "development",
+    "NODE_ENV": "development"
   },
   "onCreateCommand": "echo 'Container created! Node version:' && node --version",
-  "postStartCommand": "echo 'Welcome to your Amaterasu Node development environment! 🚀' && node --version",
+  "postStartCommand": "echo 'Welcome to your Amaterasu Node development environment! 🚀' && node --version"
 }

@@ -37,8 +37,8 @@ const main = async () => {
   try {
     logger.info('Aggregating locales...');
 
-    // Find all locale files in the domains directory
-    const localePaths = await glob(path.join(process.cwd(), 'domains/**/locales/*.json'));
+    // Find all locale files in both domains and framework directories
+    const localePaths = await glob(path.join(process.cwd(), '{domains,framework}/**/locales/*.json'));
 
     logger.info({ count: localePaths.length }, 'Found locale files');
 

@@ -11,8 +11,8 @@ const main = async () => {
   try {
     logger.info('Aggregating Prisma models...');
 
-    // Locate all Prisma model files
-    const modelPaths = await glob(path.join(process.cwd(), 'domains/**/models/*.prisma'));
+    // Locate all Prisma model files in both domains and framework directories
+    const modelPaths = await glob(path.join(process.cwd(), '{domains,framework}/**/models/*.prisma'));
 
     logger.info({ count: modelPaths.length }, 'Found model files');
 

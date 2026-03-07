@@ -4,9 +4,6 @@
 # This file orchestrates the local development environment using Docker Compose.
 # It manages the Traefik reverse proxy and the gateway services (GraphQL, Webhooks).
 # ==============================================================================
-
-version: '3.8'
-
 services:
   # ----------------------------------------------------------------------------
   # Reverse Proxy: Traefik
@@ -44,7 +41,8 @@ services:
       - PORT=80
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.graphql.rule=PathPrefix(`/graphql`)"
+      # The /graphql path handles both HTTP (Query/Mutation) and WebSockets (Subscriptions)
+      - "traefik.http.routers.graphql.rule=PathPrefix(`/graphql`) || PathPrefix(`/jwks`)"
       - "traefik.http.services.graphql.loadbalancer.server.port=80"
     depends_on:
       - traefik
@@ -65,6 +63,8 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.webhooks.rule=PathPrefix(`/webhooks`)"
+      - "traefik.http.middlewares.webhooks-strip.stripprefix.prefixes=/webhooks"
+      - "traefik.http.routers.webhooks.middlewares=webhooks-strip"
       - "traefik.http.services.webhooks.loadbalancer.server.port=80"
     depends_on:
       - traefik
