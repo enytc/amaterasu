@@ -26,6 +26,8 @@ let cachedConfig: ISystemConfiguration | null = null;
  *
  * @returns The validated ISystemConfiguration object.
  */
+const unescape = (val: string): string => val.replace(/^"|"$/g, '').replace(/\\n/g, '\n');
+
 const getValidatedConfig = (): ISystemConfiguration => {
   if (!cachedConfig) {
     const env = cleanEnv(process.env, {
@@ -35,8 +37,8 @@ const getValidatedConfig = (): ISystemConfiguration => {
 
     cachedConfig = {
       jws: {
-        privateKey: env.JWS_PRIVATE_KEY,
-        publicKey: env.JWS_PUBLIC_KEY,
+        privateKey: unescape(env.JWS_PRIVATE_KEY),
+        publicKey: unescape(env.JWS_PUBLIC_KEY),
       },
     };
   }

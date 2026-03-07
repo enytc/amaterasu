@@ -13,6 +13,8 @@ import { cleanEnv, num, str } from 'envalid';
  * ============================================================================
  */
 
+const unescape = (val: string): string => val.replace(/^"|"$/g, '').replace(/\\n/g, '\n');
+
 const env = cleanEnv(process.env, {
   // --------------------------------------------------------------------------
   // Core: Environment & Identity
@@ -250,7 +252,7 @@ const configurations: IConfiguration = {
   data: {
     database: {
       url: env.DATABASE_URL,
-      caCert: env.DATABASE_CA_CERT,
+      caCert: unescape(env.DATABASE_CA_CERT),
       connectionLimit: env.DATABASE_CONNECTION_LIMIT,
     },
     redis: {
@@ -265,9 +267,9 @@ const configurations: IConfiguration = {
     },
     kafka: {
       url: env.KAFKA_URL,
-      caCert: env.KAFKA_CA_CERT,
-      accessCert: env.KAFKA_ACCESS_CERT,
-      accessKey: env.KAFKA_ACCESS_KEY,
+      caCert: unescape(env.KAFKA_CA_CERT),
+      accessCert: unescape(env.KAFKA_ACCESS_CERT),
+      accessKey: unescape(env.KAFKA_ACCESS_KEY),
       schemaRegistryUrl: env.KAFKA_SCHEMA_REGISTRY_URL,
       requestTimeout: 30000,
       connectionTimeout: 30000,

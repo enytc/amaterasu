@@ -66,6 +66,9 @@ start: ## Start the application stack (Docker Compose)
 stop: ## Stop the application stack
 	@docker compose down
 
+run-task: ## Run a one-off task: make run-task name=dot.notation.name
+	@docker run --rm --env-file .env.development -e SERVICE_TYPE=task -e SERVICE_NAME=$(name) amaterasu:dev
+
 status: ## Show the status of the application stack
 	@docker compose ps
 

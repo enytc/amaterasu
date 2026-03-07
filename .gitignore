@@ -51,8 +51,8 @@ coverage/
 .Trashes
 ehthumbs.db
 Thumbs.db
-certs/
-.certs/
+certs
+.certs
 
 # Logs
 npm-debug.log*

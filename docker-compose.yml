@@ -114,3 +114,139 @@ services:
         reservations:
           cpus: '0.1'
           memory: 128M
+
+  # ----------------------------------------------------------------------------
+  # Wallets: Consumers
+  # ----------------------------------------------------------------------------
+
+  1-entrypoint:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.1-entrypoint
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  2-create-account-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.2-create-account-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  3-create-account-blockchain-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.3-create-account-blockchain-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  4-update-account-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.4-update-account-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  5-create-vault-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.5-create-vault-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  6-create-vault-blockchain-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.6-create-vault-blockchain-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  7-update-vault-wallet:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.7-update-vault-wallet
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  # ----------------------------------------------------------------------------
+  # Vaults: Consumers
+  # ----------------------------------------------------------------------------
+
+  8-create-vault:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.portfolio.vaults.consumers.create-vault
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
