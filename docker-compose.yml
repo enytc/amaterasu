@@ -25,6 +25,14 @@ services:
     volumes:
       # Allows Traefik to listen to Docker events for dynamic configuration
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    deploy:
+      resources:
+        limits:
+          cpus: '0.1'
+          memory: 128M
+        reservations:
+          cpus: '0.05'
+          memory: 64M
 
   # ----------------------------------------------------------------------------
   # Gateways: GraphQL
@@ -46,6 +54,14 @@ services:
       - "traefik.http.services.graphql.loadbalancer.server.port=80"
     depends_on:
       - traefik
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
 
   # ----------------------------------------------------------------------------
   # Gateways: Webhooks
@@ -68,3 +84,33 @@ services:
       - "traefik.http.services.webhooks.loadbalancer.server.port=80"
     depends_on:
       - traefik
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  # ----------------------------------------------------------------------------
+  # Wallets: gRPC Service
+  # ----------------------------------------------------------------------------
+  # Provides the internal gRPC service for the Wallets domain.
+  portfolio-wallets-rpc:
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=grpc
+      - SERVICE_NAME=domains.portfolio.wallets.services.wallet
+      - PORT=50051
+    # This service is only available internally, so no Traefik labels are needed.
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M

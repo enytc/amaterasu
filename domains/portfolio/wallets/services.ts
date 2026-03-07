@@ -6,7 +6,7 @@
 /**
  * Target for the Wallets internal gRPC service.
  */
-export const walletsRpcTarget = 'wallets-rpc:50051';
+export const walletsRpcTarget = 'portfolio-wallets-rpc:50051';
 
 /**
  * Service name for the Wallets domain.
