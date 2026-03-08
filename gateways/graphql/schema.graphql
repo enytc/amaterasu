@@ -107,8 +107,7 @@ type HealthCheck {
 // Account Types
 //
 //
-"""
-"""
+
 # User Model
 #
 # WHY: Represents the unified identity across all domains.

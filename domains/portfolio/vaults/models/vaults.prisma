@@ -1,3 +1,8 @@
+enum VaultStatus {
+  CREATING
+  ACTIVE
+}
+
 enum VaultStrategyType {
   STABILITY
   WEALTH
@@ -5,10 +10,11 @@ enum VaultStrategyType {
 
 model Vaults {
   id         String            @id @default(uuid())
-  userId     String
+  userId     String            @unique
   strategyId String            @unique
   period     Int
   strategy   VaultStrategyType
+  status     VaultStatus       @default(CREATING)
   startedAt  DateTime
   unlockAt   DateTime
   createdAt  DateTime          @default(now())

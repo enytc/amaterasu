@@ -16,4 +16,5 @@ import * as z from 'zod'; // Zod for schema definition and validation.
 export const CreateVaultValidation = z.object({
   period: z.number().int().positive().min(configurations.business.vault.min).max(configurations.business.vault.max),
   strategy: z.enum(Object.values(VaultStrategyType) as [string, ...string[]]),
+  idempotencyKey: z.uuidv7().optional(),
 });

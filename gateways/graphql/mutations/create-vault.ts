@@ -1,7 +1,7 @@
-import { VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Domain logic for custodial vaults.
-import { IMutationResolver, IResolverContext } from '@framework/interfaces/graphql'; // GraphQL resolver contracts and context.
+// Application imports
+import { CreateVaultRequest, VaultCreationResponse, VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Domain logic for custodial vaults.
+import { IMutationResolver, IResolverParams } from '@framework/interfaces/graphql'; // GraphQL resolver contracts and context.
 import { ImplementationMode } from '@framework/interfaces/implementation'; // operational mode.
-import { VaultStrategyType } from '@prisma/client'; // Common types for strategies.
 
 /**
  * CreateVaultMutation
@@ -22,27 +22,15 @@ export default class CreateVaultMutation implements IMutationResolver {
    * resolve
    *
    * HOW IT WORKS:
-   * 1. Verifies that 'userId' exists in context (extra guard).
-   * 2. Delegates to vaultImplementation.createVault().
+   * 1. Instantiates 'VaultImplementation' in GraphQL mode.
+   * 2. Delegates the entire orchestration to the domain layer.
    */
-  public async resolve(_: unknown, args: { period: number; strategy: VaultStrategyType }, contextValue: IResolverContext | undefined) {
+  public resolve: IResolverParams = (_parent, args: CreateVaultRequest, contextValue): Promise<VaultCreationResponse> => {
     const context = contextValue!.context; // WHY: Access to global DI system.
-    const userId = context.currentUser?.id;
-
-    // WHY: Although '@requiresAuth' is on the schema, we verify 'userId' here for absolute type safety.
-    if (!userId) {
-      return {
-        success: false,
-      };
-    }
 
     const vaultImplementation = new VaultImplementation(ImplementationMode.GraphQL, context);
 
-    // HOW: Merges metadata generation and DB persistence in a single unit of work.
-    const vault = await vaultImplementation.createVault(userId, args.period, args.strategy);
-
-    return {
-      success: !!vault,
-    };
-  }
+    // HOW: Standardizes the flow by delegating logic and security context resolution to the domain.
+    return vaultImplementation.createVault(args);
+  };
 }
