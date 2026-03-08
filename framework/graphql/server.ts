@@ -24,6 +24,7 @@ import { ApolloServerPluginInlineTrace } from '@apollo/server/plugin/inlineTrace
 import { expressMiddleware } from '@as-integrations/express5'; // Integration layer between Apollo and Express 5.
 import { captureException, flushErrors, setupRequestHandler } from '@framework/dependencies/error-reporter'; // Global error tracking and reporting via Sentry.
 import { createPubSub } from '@framework/dependencies/pubsub'; // Factory for Redis-backed pub/sub for distributed subscriptions.
+import { createI18n } from '@framework/dependencies/i18n'; // Factory for isolating translation instances per request.
 import { authDirectiveTransformer, roleDirectiveTransformer } from '@framework/graphql/directives'; // Custom SDL directives for declarative security.
 import { getHealthStatus } from '@framework/graphql/health-check'; // Handler for Kubernetes/LB liveness and readiness probes.
 import { getAuthKeys } from '@framework/helpers/auth-keys'; // Handler to expose public JWKS for third-party token verification.
@@ -594,7 +595,8 @@ export class GraphqlServer {
       const user = await this.authenticate(token, query);
 
       if (locale) {
-        context.i18n?.setLocale(locale);
+        context.i18n = createI18n(context);
+        context.i18n.setLocale(locale);
       }
 
       context.dataLoaders = createDataLoaders(context);
@@ -625,7 +627,8 @@ export class GraphqlServer {
       }
 
       if (locale) {
-        context.i18n?.setLocale(locale);
+        context.i18n = createI18n(context);
+        context.i18n.setLocale(locale);
       }
 
       context.dataLoaders = createDataLoaders(context);
