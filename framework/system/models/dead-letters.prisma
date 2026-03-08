@@ -1,32 +1,15 @@
-/**
- * DeadLetters Model
- *
- * This model stores messages that failed to be processed by consumers.
- * It is used for debugging, auditing, and manual reprocessing of failed events.
- */
 model DeadLetters {
-  // Unique identifier for the dead letter record.
-  id          String   @id @default(uuid())
-  // The Kafka topic where the failure occurred.
-  topic       String
-  // The original schema name used for the message.
-  schemaName  String
-  // The specific partition of the topic.
-  partition   String
-  // The offset of the message in the partition.
-  offset      String
-  // The original message payload, stored as a JSON object.
-  payload     Json
-  // The metadata/headers associated with the message, stored as a JSON object.
-  metadata    Json
-  // The error message that caused the processing failure.
-  error       String
-  // The full stack trace of the error for deep debugging.
-  errorStack  String
-  // Timestamp when the failure was recorded.
-  createdAt   DateTime @default(now())
-  // Timestamp when the record was last updated.
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(uuid())
+  topic      String
+  schemaName String
+  partition  String
+  offset     String
+  payload    Json
+  metadata   Json
+  error      String
+  errorStack String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([topic])
 }

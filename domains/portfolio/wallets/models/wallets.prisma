@@ -1,29 +1,23 @@
-// WalletType
-// WHY: Distinguishes between primary liquidity accounts and locked investment vaults.
 enum WalletType {
   ACCOUNT
   VAULT
 }
 
-// WalletStatus
-// WHY: Manages the lifecycle of a wallet during the asynchronous creation saga (Magic/KMS coordination).
 enum WalletStatus {
-  PROCESSING // WHY: Placeholder state during blockchain address generation.
-  ACTIVE // WHY: Ready for financial operations.
+  PROCESSING
+  ACTIVE
 }
 
-// Wallets Model
-// HOW: Serves as the local index for multi-chain assets.
 model Wallets {
   id         String       @id @default(uuid())
-  userId     String // WHY: Ownership mapping for hierarchical access control.
-  externalId String?      @unique // WHY: Provider's identifier (Magic/KMS reference).
-  address    String? // WHY: Public blockchain address for transparency.
-  network    String? // WHY: Chain identifier (MAINNET/GOERLI).
+  userId     String
+  externalId String?      @unique
+  address    String?
+  network    String?
   type       WalletType
   status     WalletStatus @default(PROCESSING)
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
-  @@index([userId]) // WHY: Critical for performant portfolio lookups.
+  @@index([userId])
 }

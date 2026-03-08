@@ -1,15 +1,11 @@
-// WalletGroupType
-// WHY: Categorizes provider-level tiers for permissioning and KMS scope isolation.
 enum WalletGroupType {
   ACCOUNT
   VAULT
 }
 
-// WalletGroups Model
-// HOW IT WORKS: Maps business tiers to external provider group identifiers.
 model WalletGroups {
   id            String          @id @default(uuid())
-  walletGroupId String          @unique // WHY: Foreign key in the provider (Magic) ecosystem.
+  walletGroupId String          @unique
   type          WalletGroupType
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt

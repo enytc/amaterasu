@@ -1,45 +1,21 @@
-/**
- * AuditTrails Model
- *
- * This model provides long-term persistence for the event processing history.
- * It mirrors the idempotency records from the memory database to ensure
- * a permanent, searchable audit log for compliance and debugging.
- */
 model AuditTrails {
-  // Unique identifier for the audit record.
-  id             String    @id @default(uuid())
-  // The Kafka topic of the processed event.
+  id                 String    @id @default(uuid())
   topic              String
-  // The topic of the message that triggered this event (if any).
   previousTopic      String?
-  // The schema name of the message that triggered this event (if any).
   previousSchemaName String?
-  // The topic where the next event in the chain was published (if any).
-  nextTopic      String?
-  // The schema name used for the next event (if any).
-  nextSchemaName String?
-  // The input payload of the event, stored as JSON.
-  input          Json
-  // The result/output of the processing logic, stored as JSON.
-  output         Json?
-  // The metadata and headers associated with the event.
-  metadata       Json
-  // Current processing status (e.g., 'processing', 'processed', 'failed').
-  status         String?
-  // Error message if the processing failed.
-  error          String?
-  // Indicates if the record has been archived.
-  archived       String?
-  // Timestamp when the event was successfully processed.
-  processedAt    DateTime?
-  // Timestamp when the event processing failed.
-  failedAt       DateTime?
-  // Timestamp when the record was archived.
-  archivedAt     DateTime?
-  // Timestamp when this audit record was created.
-  createdAt      DateTime  @default(now())
-  // Timestamp when this audit record was last updated.
-  updatedAt      DateTime  @updatedAt
+  nextTopic          String?
+  nextSchemaName     String?
+  input              Json
+  output             Json?
+  metadata           Json
+  status             String?
+  error              String?
+  archived           String?
+  processedAt        DateTime?
+  failedAt           DateTime?
+  archivedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@index([topic])
   @@index([status])
