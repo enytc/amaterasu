@@ -1,9 +1,0 @@
-@namespace("com.enytc.amaterasu.portfolio.vaults.v1")
-protocol VaultCreation {
-  record VaultParams {
-    int period;
-    string strategy;
-    string startedAt;
-    string unlockAt;
-  }
-}

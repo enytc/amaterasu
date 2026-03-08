@@ -1,0 +1,6 @@
+@namespace("com.enytc.amaterasu.portfolio.wallets.v1")
+protocol PublishCreationEvent {
+  record PublishCreationEventParams {
+    string vaultWalletId;
+  }
+}

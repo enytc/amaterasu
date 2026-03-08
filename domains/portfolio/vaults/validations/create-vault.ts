@@ -2,7 +2,7 @@
 import configurations from '@config/configuration'; // Import global configuration for dynamic limits.
 
 // Module imports
-import { StrategyType } from '@prisma/client'; // Import enum for strategy validation.
+import { VaultStrategyType } from '@prisma/client'; // Import enum for strategy validation.
 import * as z from 'zod'; // Zod for schema definition and validation.
 
 /**
@@ -15,5 +15,5 @@ import * as z from 'zod'; // Zod for schema definition and validation.
  */
 export const CreateVaultValidation = z.object({
   period: z.number().int().positive().min(configurations.business.vault.min).max(configurations.business.vault.max),
-  strategy: z.enum(Object.values(StrategyType) as [string, ...string[]]),
+  strategy: z.enum(Object.values(VaultStrategyType) as [string, ...string[]]),
 });

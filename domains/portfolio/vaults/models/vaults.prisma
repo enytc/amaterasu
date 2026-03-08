@@ -6,8 +6,7 @@ enum VaultStrategyType {
 model Vaults {
   id         String            @id @default(uuid())
   userId     String
-  walletId   String            @unique
-  strategyId String
+  strategyId String            @unique
   period     Int
   strategy   VaultStrategyType
   startedAt  DateTime

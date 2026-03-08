@@ -1,9 +1,7 @@
-// Application imports
 import { VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Business logic implementation.
-import { walletEntrypointSchema } from '@domains/portfolio/wallets/schemas'; // Avro schema for wallet operations.
 import { IMutationResolver, IResolverContext } from '@framework/interfaces/graphql'; // Interface for GraphQL context wrapper.
 import { ImplementationMode } from '@framework/interfaces/implementation'; // Execution mode for domain logic.
-import { StrategyType } from '@prisma/client'; // Strategy profile types.
+import { VaultStrategyType } from '@prisma/client'; // Strategy profile types.
 
 /**
  * CreateVaultMutation Class
@@ -18,9 +16,9 @@ export default class CreateVaultMutation implements IMutationResolver {
   public readonly name: string = 'createVault';
 
   /**
-   * Schemas used by this mutation for Kafka operations.
+   * Schemas used by this mutation (none required for direct persistence).
    */
-  public readonly useSchemas: Array<string> = [walletEntrypointSchema];
+  public readonly useSchemas: Array<string> = [];
 
   /**
    * Resolver execution logic.
@@ -30,27 +28,28 @@ export default class CreateVaultMutation implements IMutationResolver {
    * @param contextValue GraphQL execution context.
    * @returns A promise resolving to the creation status.
    */
-  public async resolve(_: unknown, args: { period: number; strategy: StrategyType }, contextValue: IResolverContext | undefined) {
-    // Extract the application context from the GraphQL wrapper.
+  public async resolve(_: unknown, args: { period: number; strategy: VaultStrategyType }, contextValue: IResolverContext | undefined) {
+    // Extract the application context and current user from the GraphQL wrapper.
     const context = contextValue!.context;
+    const userId = context.currentUser?.id;
 
-    // 1. Instantiate the Vault domain implementation.
-    // We pass the GraphQL mode and the current context for dependency injection.
+    // 1. Ensure the user is authenticated.
+    if (!userId) {
+      return {
+        success: false,
+      };
+    }
+
+    // 2. Instantiate the Vault domain implementation.
     const vaultImplementation = new VaultImplementation(ImplementationMode.GraphQL, context);
 
-    // 2. Delegate the operation to the domain implementation.
-    // The implementation handles auth checks, parameter validation, and event publication.
-    const response = await vaultImplementation.createVault({
-      period: args.period,
-      strategy: args.strategy,
-      idempotencyKey: contextValue?.idempotencyKey,
-    });
+    // 3. Delegate the operation to the domain implementation for direct persistence.
+    // This merges timestamp calculation and database creation in a single transaction.
+    const vault = await vaultImplementation.createVault(userId, args.period, args.strategy);
 
-    // 3. Return the generic response.
-    // If the implementation returned null (unauthenticated), we ensure a negative response
-    // if the framework hasn't already thrown an error.
+    // 4. Return the creation status.
     return {
-      success: response?.success || false,
+      success: !!vault,
     };
   }
 }

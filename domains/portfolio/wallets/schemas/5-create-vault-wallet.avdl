@@ -1,8 +1,6 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol CreateVaultWallet {
-  import idl "../../vaults/schemas/vault-params.avdl";
-
   record CreateVaultWalletParams {
-    com.enytc.amaterasu.portfolio.vaults.v1.VaultParams vaultParams;
+    string accountWalletId;
   }
 }

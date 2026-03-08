@@ -38,3 +38,8 @@ export const walletsCreateVaultBlockchainWalletTopic = 'portfolio-wallets-create
  * Topic for updating vault wallet metadata.
  */
 export const walletsUpdateVaultWalletTopic = 'portfolio-wallets-update-vault-wallet';
+
+/**
+ * Topic for publishing the final vault creation event.
+ */
+export const publishCreationEventTopic = 'portfolio-wallets-publish-creation-event';

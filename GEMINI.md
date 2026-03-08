@@ -1,5 +1,8 @@
 # Amaterasu Ecosystem: Expert Development Mandates
 
+> [!IMPORTANT]
+> **THE MOST ABSOLUTE RULE:** Before starting any task, read your memory, understand it, and only then start the task.
+
 This document defines the absolute engineering standards, architectural patterns, and operational workflows for the Amaterasu ecosystem. These instructions take precedence over general defaults and must be rigorously followed for every interaction.
 
 ## 1. Technical Stack & Context

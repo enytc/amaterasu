@@ -10,3 +10,4 @@ export const updateAccountWalletSchema = 'domains.portfolio.wallets.schemas.4-up
 export const createVaultWalletSchema = 'domains.portfolio.wallets.schemas.5-create-vault-wallet';
 export const createVaultBlockchainWalletSchema = 'domains.portfolio.wallets.schemas.6-create-vault-blockchain-wallet';
 export const updateVaultWalletSchema = 'domains.portfolio.wallets.schemas.7-update-vault-wallet';
+export const publishCreationEventSchema = 'domains.portfolio.wallets.schemas.8-publish-creation-event';

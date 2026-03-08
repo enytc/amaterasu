@@ -1,47 +1,18 @@
-// Application imports
-import { walletEntrypointSchema } from '@domains/portfolio/wallets/schemas'; // Avro schema names for wallet operations.
-import { walletEntrypointTopic } from '@domains/portfolio/wallets/topics'; // Kafka topics for wallet creation.
-import { CreateVaultValidation } from '@domains/portfolio/vaults/validations/create-vault'; // Validation schema for vault creation.
-import { validateInput, ValidatorMode } from '@framework/dependencies/validator'; // Helper to execute zod validations.
-import { generateUUID } from '@framework/helpers/uuid'; // Helper to generate unique identifiers.
 import type { Context } from '@framework/interfaces/context'; // Application dependency container.
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation classes.
 
 // Module imports
-import { PrismaClient, StrategyType, Vaults } from '@prisma/client'; // Strategy profiles (e.g., STABILITY, WEALTH).
+import { PrismaClient, StrategyType, Vaults, VaultStrategyType } from '@prisma/client'; // Strategy profiles (e.g., STABILITY, WEALTH).
 import { DateTime } from 'luxon'; // Date and time utility for reliable calculations.
-
-/**
- * VaultParams Type
- * Represents the investment parameters passed along the wallet creation chain.
- */
-export type VaultParams = {
-  period: number;
-  strategy: string;
-  startedAt: string;
-  unlockAt: string;
-};
-
-/**
- * VaultCreationRequest Type
- *
- * Defines the parameters required to initiate a vault and wallet creation workflow.
- * The network and provider details are resolved by the consumer based on environment.
- */
-export type VaultCreationRequest = {
-  period: number; // The investment period.
-  strategy: StrategyType; // The chosen risk profile.
-  idempotencyKey?: string; // Optional idempotency key for deduplication.
-};
 
 /**
  * VaultCreationResponse Type
  *
- * Returned immediately after the event is successfully published.
- * Indicates that the process has been queued for execution.
+ * Returned after the record is successfully created.
  */
 export type VaultCreationResponse = {
-  success: boolean; // True if the event was accepted by the stream.
+  id: string; // The UUID of the created vault.
+  success: boolean; // True if the creation was successful.
 };
 
 /**
@@ -68,55 +39,59 @@ export class VaultImplementation extends Implementation<Context> {
   }
 
   /**
-   * Calculates the startedAt and unlockAt timestamps based on the period.
-   *
-   * @param period The investment period in years.
-   * @returns An object containing startedAt and unlockAt ISO strings.
-   */
-  public calculateTimestamps(period: number) {
-    const now = DateTime.now();
-    const startedAt = now.toISO();
-    const unlockAt = now.plus({ years: period }).toISO();
-
-    if (!startedAt || !unlockAt) {
-      throw new Error('Failed to calculate timestamps');
-    }
-
-    return { startedAt, unlockAt };
-  }
-
-  /**
    * Creates a vault record for a user.
    *
-   * @param userId The ID of the user.
-   * @param walletId The local wallet ID assigned to the vault.
-   * @param params Parameters for the vault (period, strategy, timestamps).
-   * @returns The created vault record.
+   * HOW IT WORKS:
+   * 1. Resolves the internal strategy record from the database.
+   * 2. Calculates the investment lifecycle timestamps (startedAt and unlockAt).
+   * 3. Persists the new Vault record with the resolved strategy ID.
+   *
+   * @param userId The unique ID of the user.
+   * @param period The investment duration in years.
+   * @param strategy The business logic strategy (STABILITY or WEALTH).
+   * @returns The newly created Vault record.
    */
-  public async createVaultRecord(userId: string, walletId: string, params: VaultParams) {
-    // Resolve the strategy record for the given strategy type.
+  public async createVault(userId: string, period: number, strategy: VaultStrategyType): Promise<Vaults> {
+    this.context.logger.debug({ userId, period, strategy }, 'Creating vault record...');
+
+    // 1. Resolve the internal strategy record from the strategies model.
+    // WHY: We keep a reference to a master strategy configuration for dynamic allocation updates.
+    // We use a mapping to ensure type safety between different domain enums without using 'any'.
+    const strategyMapping: Record<VaultStrategyType, StrategyType> = {
+      [VaultStrategyType.STABILITY]: StrategyType.STABILITY,
+      [VaultStrategyType.WEALTH]: StrategyType.WEALTH,
+    };
+
     const strategyRecord = await this.prisma.strategies.findFirst({
-      where: { type: params.strategy as StrategyType },
+      where: { type: strategyMapping[strategy] },
     });
 
     if (!strategyRecord) {
-      throw new Error(`Strategy ${params.strategy} not found`);
+      throw new Error(`Strategy ${strategy} not found in master configuration`);
     }
 
-    // Create the new vault record.
+    // 2. Calculate the investment lifecycle timestamps.
+    // Timestamps are anchored in UTC for global consistency across clusters.
+    const now = DateTime.now().toUTC();
+    const startedAt = now.toJSDate();
+    const unlockAt = now.plus({ years: period }).toJSDate();
+
+    this.context.logger.info({ userId, strategy, period }, 'Persisting new vault to database...');
+
+    // 3. Create the new vault record.
+    // NOTE: walletId was removed as part of the domain consolidation.
     const vault = await this.prisma.vaults.create({
       data: {
         userId,
-        walletId,
         strategyId: strategyRecord.id,
-        period: params.period,
-        strategy: params.strategy as StrategyType,
-        startedAt: new Date(params.startedAt),
-        unlockAt: new Date(params.unlockAt),
+        period,
+        strategy,
+        startedAt,
+        unlockAt,
       },
     });
 
-    this.context.logger.info({ vaultId: vault.id }, 'Created new vault record');
+    this.context.logger.info({ vaultId: vault.id }, 'Vault record successfully persisted');
 
     return vault;
   }
@@ -155,66 +130,5 @@ export class VaultImplementation extends Implementation<Context> {
 
     // Return the found vault object.
     return vault;
-  }
-
-  /**
-   * Initiates the creation of a new custodial wallet and investment vault.
-   *
-   * HOW IT WORKS:
-   * 1. Validates that an authenticated user is performing the request.
-   * 2. Validates incoming parameters using Zod and 'validateInput'.
-   * 3. Generates a unique idempotency key to prevent duplicate creation on retries.
-   * 4. Publishes a 'Creation' event to the Kafka entrypoint topic with period and strategy.
-   * 5. Returns a success status indicating the request is being processed.
-   *
-   * @param params Parameters for the new vault.
-   * @returns A promise resolving to the publication status or null if unauthenticated.
-   */
-  async createVault(params: VaultCreationRequest): Promise<VaultCreationResponse | null> {
-    // Log the request for traceability.
-    this.context.logger.debug({ params }, 'Initiating vault creation...');
-
-    // Extract the current user from the context.
-    // Vault creation is a protected operation and requires a valid session.
-    const userId = this.context.currentUser?.id;
-
-    if (!userId) {
-      // If the user is not authenticated, we return null.
-      // The gateway/resolver will handle this according to its own logic.
-      return null;
-    }
-
-    // 1. Validate incoming parameters against the Zod schema.
-    // This ensures data integrity before the message hits the event stream.
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, CreateVaultValidation, params)) as VaultCreationRequest;
-
-    this.context.logger.debug('Parameters validated, preparing message...');
-
-    // Use the provided idempotency key or generate a unique one for this specific request.
-    // This allows the downstream consumer to deduplicate messages in case of Kafka retries.
-    const idempotencyKey = validatedParams.idempotencyKey || generateUUID();
-
-    // Publish the creation request to the data stream.
-    // We offload this to Kafka to ensure high availability and prevent blocking the API
-    // while waiting for the KMS provider to generate keys.
-    await this.context.dataStreaming?.publish({
-      topic: walletEntrypointTopic,
-      schemaName: walletEntrypointSchema,
-      payload: {
-        period: validatedParams.period,
-        strategy: validatedParams.strategy,
-      },
-      // Enrich the message with essential metadata for tracking and idempotency.
-      metadata: {
-        user_id: userId as string,
-        idempotency_key: idempotencyKey,
-      },
-    });
-
-    this.context.logger.info({ userId, idempotencyKey }, 'Vault creation event published');
-
-    return {
-      success: true,
-    };
   }
 }
