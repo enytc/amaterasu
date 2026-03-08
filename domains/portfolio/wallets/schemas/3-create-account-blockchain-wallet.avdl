@@ -1,7 +1,11 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol CreateAccountBlockchainWallet {
+  /**
+   * CreateAccountBlockchainWalletParams
+   * WHY: Trigger for the external blockchain provider interaction.
+   */
   record CreateAccountBlockchainWalletParams {
-    string accountWalletId;
-    string type;
+    string accountWalletId; // WHY: Internal UUID of the placeholder record.
+    string type;            // WHY: Maps to the provider group (ACCOUNT).
   }
 }

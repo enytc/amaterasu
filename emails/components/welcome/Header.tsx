@@ -3,11 +3,15 @@ import * as React from 'react';
 import { WelcomeEmailI18n } from '@emails/components/welcome/Locales';
 
 /**
- * Header component for the Welcome email.
+ * Header
+ *
+ * HOW IT WORKS:
+ * Renders a centered, branded badge with uppercase tracking.
+ *
+ * WHY: Provides immediate visual confirmation of the email's origin (Wealth Brand).
  */
-
 interface HeaderProps {
-  i18n: WelcomeEmailI18n['header'];
+  i18n: WelcomeEmailI18n['header']; // WHY: Localization anchor.
 }
 
 export const Header = ({ i18n }: HeaderProps) => (

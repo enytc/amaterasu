@@ -1,6 +1,10 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol CreateVaultWallet {
+  /**
+   * CreateVaultWalletParams
+   * WHY: Signals the intent to create an isolated investment vault for a user.
+   */
   record CreateVaultWalletParams {
-    string accountWalletId;
+    string accountWalletId; // WHY: Reference to the parent account wallet for hierarchical management.
   }
 }

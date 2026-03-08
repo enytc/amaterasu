@@ -1,24 +1,21 @@
 // Application imports
-import { Context } from '@framework/interfaces/context'; // Application context for configuration access.
-import { WalletMockProvider } from '@shared/providers/wallet-mock/wallet'; // Mock implementation for testing.
-import { MagicProvider } from '@shared/providers/magic/wallet'; // Magic implementation for production/staging.
-import { IWalletProvider } from '@shared/adapters/wallet/interface'; // Common interface for all wallet providers.
+import { Context } from '@framework/interfaces/context'; // Universal execution context for bootstrapping.
+import { IWalletProvider } from '@shared/adapters/wallet/interface'; // Shared wallet provider contract.
+import { MagicProvider } from '@shared/providers/magic/wallet'; // Production-grade custodial wallet provider.
+import { WalletMockProvider } from '@shared/providers/wallet-mock/wallet'; // Local mock implementation for developer sandboxes.
 
 /**
- * createWalletProvider Factory
+ * createWalletProvider
+ *
+ * Factory function for resolving the active Wallet (Custodial/WaaS) provider.
  *
  * HOW IT WORKS:
- * This factory is responsible for instantiating the correct wallet provider based on the
- * 'WALLET_PROVIDER' environment variable configuration.
+ * 1. Checks the system configuration for the active wallet adapter identifier.
+ * 2. Returns an instantiated instance of the target provider class (e.g., MagicProvider).
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Decoupling:** Keeps the core dependency injection logic clean and unaware of specific provider implementations.
- * 2. **Extensibility:** Makes it easy to add new providers (e.g., Fireblocks, Coinbase) by simply adding a new case here.
- * 3. **Centralization:** Provides a single point of truth for how wallet providers are constructed.
- *
- * @param context The application context containing the global configuration.
- * @returns An instance of a class implementing the IWalletProvider interface.
- * @throws Error if the configured provider is not supported.
+ * 1. **Vendor Agility:** Allows the ecosystem to switch between farklı WaaS providers without code changes in the domain layer.
+ * 2. **Environment Isolation:** Facilitates safe local testing by defaulting to a Mock provider when cloud services are unavailable.
  */
 export const createWalletProvider = (context: Context): IWalletProvider => {
   const providerType = context.config.providers.adapters.wallet;

@@ -51,87 +51,90 @@ export type SaveSignedAgreementResponse = {
 };
 
 /**
- * KYCImplementation Class
+ * KYCImplementation
+ *
+ * Orchestrates the intricate dance between multiple external providers to establish a user's verified identity.
  *
  * HOW IT WORKS:
- * This class handles the business logic for the KYC domain. It retrieves user data from
- * the database and interacts with the Identity provider to generate KYC sessions.
+ * 1. Synchronizes state between the local database and the Identity provider.
+ * 2. Manages the dual-onboarding requirement (Identity Verification + Terms of Service Acceptance).
+ * 3. Handles idempotent requests to payment providers to ensure stable link generation.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Data Consistency:** Fetches user details directly from the database to ensure accuracy.
- * 2. **Dependency Injection:** Uses the context to access the database and Identity provider.
- * 3. **Error Handling:** Returns success: false for business/auth failures. External errors bubble up.
- * 4. **Persistence:** Saves the KYC status and session ID in our database for future reference.
+ * **Defense in Depth:** Using multiple providers (Identity + Payment Rails) fulfills complex regulatory requirements.
+ * **Fail-Safe Persistence:** Always records the 'sessionId' and 'tosLink' locally to allow the user to resume interrupted flows.
  */
 export class KYCImplementation extends Implementation<Context> {
-  /**
-   * Prisma client instance for database access.
-   */
   private readonly prisma: PrismaClient;
 
   /**
-   * Initializes the KYC implementation.
-   *
-   * @param mode The execution mode (GraphQL or Consumer).
-   * @param context The application dependency container.
+   * constructor
+   * HOW: Injects the context and extracts the database client for operational persistence.
    */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
-    // 1. Initialize the Prisma client from the database dependency in the context.
     this.prisma = this.context.database!.getClient();
   }
 
   /**
-   * Creates a KYC session for the currently authenticated user.
+   * createKYCSession
    *
-   * @param params Parameters containing the redirect URI.
-   * @returns The KYC session data response from the provider.
+   * Initiates the verification workflow for the user.
+   *
+   * HOW IT WORKS:
+   * 1. Validates input (redirect uris) and current user identity.
+   * 2. Checks local records for an existing 'tosLink' to avoid redundant provider calls.
+   * 3. Calls the Identity provider to generate a secure enrollment session.
+   * 4. If no ToS link exists, calls the Payment provider to generate a legal signing session.
+   * 5. Performs an atomic 'upsert' to record the provider session IDs.
+   * 6. Dynamically injects the 'redirect_uri' into the ToS link to guide the user back to the app.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Provider Abstraction:** Hides the complexity of different provider APIs behind a single domain call.
+   * **Stateful Resume:** By saving the session state, we ensure that if a user drops off, we can retrieve their progress.
    */
   public async createKYCSession(params: Record<string, any>): Promise<CreateKYCSessionResponse> {
-    // 1. Validate the input using the Zod schema.
     const validatedParams = (await validateInput(ValidatorMode.GraphQL, createKYCSessionValidation, params)) as CreateKYCSessionInput;
 
-    // 2. Retrieve the current user ID from the context.
     const userId = this.context.currentUser?.id;
 
-    // 3. Validate that a user is authenticated.
     if (!userId) {
+      // WHY: KYC is inherently tied to a specific physical user.
       this.context.logger.error('Attempted to create KYC session without an authenticated user');
       return { success: false };
     }
 
-    // 4. Log the operation intent.
     this.context.logger.info({ userId }, 'Processing KYC session creation');
 
-    // 5. Check if there's already a KYC record for the current user to potentially reuse the ToS link.
+    // 1. Check for existing progress.
     const existingKYC = await this.prisma.kYCs.findUnique({
       where: { userId },
       select: { tosLink: true },
     });
 
-    // 6. Delegate the request to the Identity provider (e.g., Didit) to get a fresh session.
+    // 2. Identity Session Generation.
     if (!this.context.identityProvider) {
+      // WHY: Throw error as this is a configuration failure that requires dev/ops attention.
       throw new Error('Identity provider not available in context');
     }
 
     const response = await this.context.identityProvider.createSession(userId);
 
-    // 7. Request ToS link from the Payment Rails provider (e.g., Bridge) only if we don't have one.
+    // 3. ToS Navigation Generation.
     let tosLink = existingKYC?.tosLink;
     if (!tosLink) {
       this.context.logger.info({ userId }, 'Requesting new ToS link from Bridge');
 
-      // Ensure the payment rails provider is available.
       if (!this.context.paymentRailsProvider) {
         throw new Error('Payment Rails provider not available in context');
       }
 
+      // HOW: Passes an idempotency key to prevent accidental duplicate customer records at the payment rails provider.
       const tosResponse = await this.context.paymentRailsProvider.requestTosLink({
         idempotency_key: validatedParams.idempotencyKey,
       });
 
-      // Validate the response from the provider.
       if (!tosResponse || !tosResponse.url) {
         this.context.logger.error({ userId, tosResponse }, 'Failed to retrieve a valid ToS link from provider');
         throw new Error('Failed to retrieve a valid ToS link from provider');
@@ -140,7 +143,8 @@ export class KYCImplementation extends Implementation<Context> {
       tosLink = tosResponse.url;
     }
 
-    // 8. Update or create the KYC record in our database.
+    // 4. Persistence.
+    // WHY: We MUST track 'sessionId' locally to verify incoming webhooks later.
     await this.prisma.kYCs.upsert({
       where: { userId },
       create: {
@@ -155,9 +159,10 @@ export class KYCImplementation extends Implementation<Context> {
       },
     });
 
-    // 9. Append or replace the redirect_uri in the tosLink.
+    // 5. URL Normalization.
     if (tosLink) {
       const url = new URL(tosLink);
+      // HOW: Adds a callback parameter to the provider URL to ensure the user returns to the correct mobile screen.
       url.searchParams.set('redirect_uri', validatedParams.redirectUri);
       tosLink = url.toString();
     }
@@ -175,25 +180,27 @@ export class KYCImplementation extends Implementation<Context> {
   }
 
   /**
-   * Saves the signed agreement ID for the currently authenticated user.
+   * saveSignedAgreement
    *
-   * @param params Parameters containing the signed agreement ID.
-   * @returns A success response.
+   * Persists the legal acceptance identifier provided by the payment rails provider.
+   *
+   * HOW IT WORKS:
+   * 1. Validates the 'signedAgreementId' length/format.
+   * 2. Updates the 'kYCs' record for the authenticated user ID.
+   *
+   * WHY: Proof of agreement is a hard blocker for moving funds; this persistence is critical for audit trials.
    */
   public async saveSignedAgreement(params: Record<string, any>): Promise<SaveSignedAgreementResponse> {
-    // 1. Validate the input using the Zod schema.
     const validatedParams = (await validateInput(ValidatorMode.GraphQL, saveSignedAgreementValidation, params)) as SaveSignedAgreementInput;
 
-    // 2. Retrieve the current user ID from the context.
     const userId = this.context.currentUser?.id;
 
-    // 3. Validate that a user is authenticated.
     if (!userId) {
       this.context.logger.error('Attempted to save signed agreement without an authenticated user');
       return { success: false };
     }
 
-    // 4. Update the KYC record in our database with the signed agreement ID.
+    // HOW: Standard Prisma update to the core KYC state.
     await this.prisma.kYCs.update({
       where: { userId },
       data: {

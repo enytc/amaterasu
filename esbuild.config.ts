@@ -11,11 +11,11 @@
  * - Native node module handling (.node files)
  */
 
-import * as esbuild from 'esbuild';
-import { sentryEsbuildPlugin } from '@sentry/esbuild-plugin';
-import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { sentryEsbuildPlugin } from '@sentry/esbuild-plugin'; // WHY: Injects source maps/releases into Sentry for observability.
+import * as esbuild from 'esbuild'; // WHY: High-performance bundler for standardizing build artifacts.
 import { readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises'; // WHY: Safe deletion of previous build folders.
+import { join } from 'node:path';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const outdir = 'dist';
@@ -45,8 +45,8 @@ export async function main() {
       treeShaking: true,
 
       // Source Maps: Crucial for production error tracking via Sentry
-      sourcemap: true,
-      sourcesContent: !isProduction, // Hide source code strings in prod sourcemaps for security
+      sourcemap: true, // WHY: Resolves minified production stack traces to original TypeScript source.
+      sourcesContent: !isProduction, // WHY: Hide source code strings in prod sourcemaps for security and smaller footprint.
 
       // Dependency Management
       // We externalize specific native modules that cannot be bundled safely

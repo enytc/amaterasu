@@ -3,11 +3,15 @@ import * as React from 'react';
 import { WelcomeEmailI18n } from '@emails/components/welcome/Locales';
 
 /**
- * Features component for the Welcome email.
+ * Features
+ *
+ * HOW IT WORKS:
+ * Maps an array of feature objects to a grid of card-like Sections.
+ *
+ * WHY: Educates the user on the primary value propositions (Security, AI, Rewards) via high-fidelity visual cards.
  */
-
 interface FeaturesProps {
-  i18n: WelcomeEmailI18n['features'];
+  i18n: WelcomeEmailI18n['features']; // WHY: Dependency on localized strings for global reach.
 }
 
 export const Features = ({ i18n }: FeaturesProps) => (

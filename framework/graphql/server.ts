@@ -1,113 +1,152 @@
 /**
  * @file GraphqlServer.ts
  * @description Mission-critical Apollo Server implementation for the Amaterasu ecosystem.
+ *
  * This server is designed for high-scale production environments, featuring distributed rate limiting,
- * advanced security hardening, and robust observability.
+ * advanced security hardening, and robust observability. It serves as the primary gateway for all
+ * unified GraphQL operations.
  */
 
 // Application imports
-import config from '@config/configuration';
-import { createMemoryDatabase } from '@framework/dependencies/memory';
-import { maskData } from '@framework/helpers/mask-data'; // WHY: Security: Mask sensitive fields in logs.
-import { Context } from '@framework/interfaces/context';
-import { ICurrentUser } from '@framework/interfaces/current-user';
-import { IMutationResolver, IQueryResolver, IResolver, IResolverContext, ISubscriptionResolver } from '@framework/interfaces/graphql';
+import config from '@config/configuration'; // Global configuration for environment, network, and security settings.
+import { createMemoryDatabase } from '@framework/dependencies/memory'; // Factory to initialize Redis/Dragonfly instances for state management.
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Security: Prevents PII and sensitive credentials from leaking into debug logs.
+import { Context } from '@framework/interfaces/context'; // Type definition for the dependency injection container context.
+import { ICurrentUser } from '@framework/interfaces/current-user'; // Interface representing the authenticated user in the request lifecycle.
+import { IMutationResolver, IQueryResolver, IResolver, IResolverContext, ISubscriptionResolver } from '@framework/interfaces/graphql'; // Core GraphQL resolver contracts to ensure strict type compliance across the gateway.
 
 // Module imports
-import { ApolloServer } from '@apollo/server';
-import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
-import { ApolloServerPluginInlineTrace } from '@apollo/server/plugin/inlineTrace';
-import { expressMiddleware } from '@as-integrations/express5';
-import { captureException, flushErrors, setupRequestHandler } from '@framework/dependencies/error-reporter';
-import { createPubSub } from '@framework/dependencies/pubsub';
-import { authDirectiveTransformer, roleDirectiveTransformer } from '@framework/graphql/directives';
-import { getHealthStatus } from '@framework/graphql/health-check';
-import { getAuthKeys } from '@framework/helpers/auth-keys';
-import { verifyJWS } from '@framework/helpers/jws';
-import { throwGraphQLError } from '@framework/helpers/throw-graphql-error';
-import { createPublisher } from '@framework/kafka/consumer';
-import { makeExecutableSchema } from '@graphql-tools/schema';
-import { Role } from '@prisma/client';
-import { createDependencies } from '@shared/dependencies';
-import { createDataLoaders } from '@shared/helpers/dataloaders';
-import compression from 'compression';
-import cors from 'cors';
-import express from 'express';
-import rateLimit from 'express-rate-limit';
-import requestID from 'express-request-id';
-import fs from 'fs';
-import { glob } from 'glob';
-import depthLimit from 'graphql-depth-limit';
-import { withFilter } from 'graphql-subscriptions';
-import { useServer } from 'graphql-ws/use/ws';
-import helmet from 'helmet';
-import http from 'http';
-import path from 'path';
-import { RedisStore } from 'rate-limit-redis';
-import { createClient, RedisClientType } from 'redis';
-import { WebSocketServer } from 'ws';
+import { ApolloServer } from '@apollo/server'; // The primary GraphQL server engine for Node.js.
+import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer'; // Plugin to ensure clean HTTP server shutdown.
+import { GraphQLSchema } from 'graphql'; // Core GraphQL types for building and extending schema definitions.
+
+import { ApolloServerPluginInlineTrace } from '@apollo/server/plugin/inlineTrace'; // Enables performance tracing for Apollo Studio/local debugging.
+import { expressMiddleware } from '@as-integrations/express5'; // Integration layer between Apollo and Express 5.
+import { captureException, flushErrors, setupRequestHandler } from '@framework/dependencies/error-reporter'; // Global error tracking and reporting via Sentry.
+import { createPubSub } from '@framework/dependencies/pubsub'; // Factory for Redis-backed pub/sub for distributed subscriptions.
+import { authDirectiveTransformer, roleDirectiveTransformer } from '@framework/graphql/directives'; // Custom SDL directives for declarative security.
+import { getHealthStatus } from '@framework/graphql/health-check'; // Handler for Kubernetes/LB liveness and readiness probes.
+import { getAuthKeys } from '@framework/helpers/auth-keys'; // Handler to expose public JWKS for third-party token verification.
+import { verifyJWS } from '@framework/helpers/jws'; // Cryptographic helper to validate incoming user tokens.
+import { throwGraphQLError } from '@framework/helpers/throw-graphql-error'; // Helper to standardize and sanitize GraphQL error responses.
+import { createPublisher } from '@framework/kafka/consumer'; // Kafka integration for streaming domain events.
+import { makeExecutableSchema } from '@graphql-tools/schema'; // Utility to combine type definitions and resolvers into a executable schema.
+import { Role } from '@prisma/client'; // User role enumeration generated from the database schema.
+import { createDependencies } from '@shared/dependencies'; // Factory to load shared cross-cutting system dependencies.
+import { createDataLoaders } from '@shared/helpers/dataloaders'; // Factory to instantiate request-scoped DataLoaders to solve N+1 problems.
+import compression from 'compression'; // Middleware to compress HTTP responses for better performance.
+import cors from 'cors'; // Cross-Origin Resource Sharing middleware for safe browser access.
+import express from 'express'; // Fast, unopinionated, minimalist web framework for Node.js.
+import rateLimit from 'express-rate-limit'; // Middleware for standardizing request quotas.
+import requestID from 'express-request-id'; // Injects a unique UUID into every request for distributed tracing.
+import fs from 'fs'; // Node.js file system module for reading schema files.
+import { glob } from 'glob'; // Utility for pattern-matching file paths during resolver auto-loading.
+import depthLimit from 'graphql-depth-limit'; // Defensive tool to prevent DoS via overly complex GraphQL queries.
+import { withFilter } from 'graphql-subscriptions'; // Helper to apply conditional logic to subscription events.
+import { useServer } from 'graphql-ws/use/ws'; // Modern GraphQL WebSocket library for real-time subscriptions.
+import helmet from 'helmet'; // Hardens the Express app by setting various security-focused HTTP headers.
+import http from 'http'; // Standard Node.js HTTP server module.
+import path from 'path'; // Utility for resolving and joining file system paths.
+import { RedisStore } from 'rate-limit-redis'; // Redis storage adaptor for 'express-rate-limit' to support distributed nodes.
+import { createClient, RedisClientType } from 'redis'; // Native Redis client for high-performance key-value operations.
+import { WebSocketServer } from 'ws'; // Node.js WebSocket library for low-level socket management.
 
 /**
- * @class GraphqlServer
- * @description Encapsulates the Express and Apollo Server instances with production-grade configurations.
+ * GraphqlServer Class
+ *
+ * Encapsulates the integration between Express, Apollo Server, and the Amaterasu framework.
+ *
+ * HOW IT WORKS:
+ * 1. Constructor: Sets up basic HTTP server and security hardening (Helmet, Trust Proxy).
+ * 2. start(): Orchestrates the initialization of the GraphQL engine, WebSockets, and distributed state stores.
+ * 3. stop(): Implements a graceful shutdown sequence to ensure no data loss during drainage.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Scalability:** Designed for horizontal scaling using Redis for both Pub/Sub and Rate Limiting.
+ * 2. **Security-First:** Implements strict depth limiting, CSRF prevention, and masked error responses by default.
+ * 3. **Observability:** Integrated with Sentry, Pino logging, and per-request UUIDs for deep operational insights.
  */
 export class GraphqlServer {
-  public readonly app: express.Application;
-  public readonly httpServer: http.Server;
-  public readonly context: Context;
-  public apolloServer!: ApolloServer<IResolverContext>;
-  private rateLimitClient?: RedisClientType;
+  public readonly app: express.Application; // The underlying Express 5 application instance.
+  public readonly httpServer: http.Server; // The Node.js HTTP server mounting the app.
+  public readonly context: Context; // The framework-level context container.
+  public apolloServer!: ApolloServer<IResolverContext>; // The running Apollo Server instance.
+  private rateLimitClient?: RedisClientType; // Dedicated Redis client specifically for distributed rate limiting.
 
   /**
    * Initializes the server with basic HTTP hardening and high-load optimizations.
+   *
+   * HOW:
+   * 1. Creates an Express 5 application and sets 'trust proxy' for accurate IP tracking.
+   * 2. Wraps the app in a standard Node.js HTTP server.
+   * 3. Sets specific TCP timeouts to align with ingress infrastructure.
+   * 4. Mounts the Sentry request handler as the very first middleware.
+   *
+   * WHY:
+   * 1. **Proxy Transparency:** 'trust proxy' is critical for rate limiting and logging to see the true client IP instead of the internal load balancer.
+   * 2. **Connection Resilience:** 'keepAliveTimeout' and 'headersTimeout' are tuned to prevent "Connection Reset by Peer" errors when proxies try to reuse closed sockets.
+   * 3. **Observability:** Early mounting of setupRequestHandler ensures we capture the maximum amount of request metadata for error reporting.
+   *
    * @param context The application context.
    */
   constructor(context: Context) {
     this.context = context;
     this.app = express();
 
-    /**
-     * Security: trust proxy is essential when running behind a Load Balancer (e.g. Nginx, Cloudflare).
-     * This ensures req.ip correctly identifies the client rather than the proxy.
-     */
+    // Trust the first proxy in front of us (e.g., Nginx, Haproxy).
     this.app.set('trust proxy', 1);
+
+    // Create the raw HTTP server instance.
     this.httpServer = http.createServer(this.app);
 
-    /**
-     * Performance: Configure keep-alive and headers timeouts to be slightly higher than the proxy.
-     * Prevents "race condition" 502/503 errors during connection reuse.
-     */
+    // WHY: 65s timeout ensures we are slightly slower than typical proxy timeouts (60s), preventing race conditions during socket reuse.
     this.httpServer.keepAliveTimeout = 65000;
     this.httpServer.headersTimeout = 66000;
 
-    // Sentry/Error reporting request handler
+    // Initialize error tracking middleare.
     setupRequestHandler(this.app);
   }
 
   /**
-   * Orchestrates the startup of the GraphQL engine, WebSockets, and Redis clients.
+   * start
+   *
+   * Orchestrates the complex startup of the GraphQL engine, real-time WebSockets, and distributed state stores.
+   *
+   * HOW IT WORKS:
+   * 1. Generates the executable schema (typeDefs + resolvers + directives).
+   * 2. Boots the 'graphql-ws' server on the existing HTTP listener.
+   * 3. Configures and starts the Apollo Server instance with defense-in-depth plugins.
+   * 4. Conditionally connects to Redis for distributed rate limiting in production.
+   * 5. Finalizes the Express middleware pipeline and starts listening for HTTP traffic.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Protocol Multiplexing:** Running HTTP and WS on the same port simplifies infrastructure (ALB/Ingress) configuration.
+   * 2. **Defense-in-Depth:** Implements multiple layers of protection including depth limits, masked field suggestions, and bounded caches.
+   * 3. **Manual Signal Handling:** 'stopOnTerminationSignals' is disabled because we implement a more sophisticated hierarchical drainage in 'createGraphQLServer'.
    */
-  public async start() {
+  public async start(): Promise<void> {
+    // Compile and validate the dynamic GraphQL schema.
     const schema = await this.createSchema();
 
     /**
-     * WebSocket Server setup for GraphQL Subscriptions.
-     * Runs on the same port as the HTTP server via protocol upgrade.
+     * WebSocket Server Configuration
+     * WHY: We use 'ws' and 'graphql-ws' together as it is the modern, performant standard for subscriptions.
      */
     const wsServer = new WebSocketServer({
       server: this.httpServer,
-      path: '/graphql',
+      path: '/graphql', // WHY: Shared path with HTTP ensures simple URL management for clients.
     });
 
     /**
-     * Server cleanup plugin for WS to handle disposals during restarts/shutdowns.
+     * Subscriptions Lifecycle Management
+     * WHY: Provides a hook into the WebSocket server to handle context creation and cleanup.
      */
     const serverCleanup = useServer(
       {
         schema,
-        context: this.getSubscriptionContext(),
+        context: this.getSubscriptionContext(), // WHY: Subscriptions need a specialized context for token validation.
         onConnect: async () => {
-          // WebSocket connection established
+          this.context.logger.info('WebSocket connection established');
         },
         onDisconnect: async () => {
           // WebSocket connection disconnected
@@ -123,12 +162,13 @@ export class GraphqlServer {
     );
 
     /**
-     * Plugin: RequestLogger
-     * Logs incoming operations (Query/Mutation) and variables for observability.
-     * Skips IntrospectionQuery to reduce log noise.
+     * @plugin RequestLoggerPlugin
+     * Implementation of an Apollo plugin to log every incoming operation.
+     * WHY: Essential for audit trails and debugging performance issues in production.
      */
     const RequestLoggerPlugin = {
       requestDidStart: async (requestContext: any) => {
+        // Guard: Skip logging introspection to avoid flooding logs with developer-tool traffic.
         if (requestContext.request.operationName !== 'IntrospectionQuery') {
           const maskedVariables = maskData(requestContext.request.variables);
           this.context.logger.debug(
@@ -143,25 +183,32 @@ export class GraphqlServer {
     };
 
     /**
-     * Apollo Server Core Configuration
-     * Hardened for production with depth limits, disabled introspection in prod, and masked errors.
+     * Apollo Server Initialization
+     *
+     * HOW: Configures the core engine with production-hardened defaults.
      */
     this.apolloServer = new ApolloServer<IResolverContext>({
       schema,
+      // WHY: Introspection is a security risk in production as it exposes the entire schema to potential attackers.
       introspection: !config.core.environment.isProd,
-      csrfPrevention: true,
-      cache: 'bounded',
-      stopOnTerminationSignals: false, // Explicitly disabled to allow our custom graceful shutdown logic.
-      validationRules: [depthLimit(10)], // DoS protection against deeply nested queries.
-      includeStacktraceInErrorResponses: !config.core.environment.isProd,
+      csrfPrevention: true, // WHY: Prevents browser-based side-channel attacks by requiring specific headers.
+      cache: 'bounded', // WHY: Prevents memory exhaustion attacks via large cache keys.
+      stopOnTerminationSignals: false, // WHY: We handle SIGTERM manually for precise drainage order.
+      validationRules: [depthLimit(10)], // WHY: DoS protection against recursive query attacks.
+      includeStacktraceInErrorResponses: !config.core.environment.isProd, // WHY: Security: Stack traces reveal internal folder structures and logic.
+      /**
+       * formatError
+       * Centralized error sanitizer and Sentry reporter.
+       */
       formatError: (formattedError, error) => {
         this.context.logger.error(error, 'GraphQL Execution Error');
 
-        // Allow errors marked as 'public' to pass through with original messages.
+        // Allow explicitly safe errors to bypass generic masking.
         if (formattedError.extensions?.public) {
           return formattedError;
         }
 
+        // Capture the exception in Sentry with rich metadata.
         const errorID = captureException(error, {
           transactionName: 'GraphQL Request',
           tags: {
@@ -170,10 +217,8 @@ export class GraphqlServer {
           contexts: {
             'Execution Details': {
               whatsHappening: 'The Apollo Server formatError lifecycle callback caught an error while executing resolver chains.',
-              expectedOutcome:
-                'The GraphQL query or mutation should have traversed the entire resolver chain, accurately resolving all requested entity fields and returning a fully typed, validated JSON response payload back to the frontend/client.',
-              possibleCauses:
-                '1. A resolver threw an unhandled exception. 2. Invalid GraphQL query structure bypassing validation. 3. Database or downstream API timeout. 4. Context creation failure.',
+              expectedOutcome: 'The GraphQL query or mutation should have accurately resolved and returned a fully typed response.',
+              possibleCauses: '1. Resolver unhandled exception. 2. Invalid structure. 3. Infrastructure timeout. 4. Context failure.',
             },
           },
           extra: {
@@ -184,14 +229,14 @@ export class GraphqlServer {
         });
 
         /**
-         * Security: In production, never leak internal details.
-         * Return a generic message and provide an errorId for internal tracking.
+         * Generic Error Response
+         * WHY: Opaque error messages block information disclosure attacks.
          */
         return {
           message: 'Internal Server Error',
           extensions: {
             code: 'INTERNAL_SERVER_ERROR',
-            errorId: errorID,
+            errorId: errorID, // WHY: Provides a correlation ID for the user to report and us to find in Sentry.
           },
         };
       },
@@ -199,6 +244,7 @@ export class GraphqlServer {
         RequestLoggerPlugin,
         ApolloServerPluginDrainHttpServer({ httpServer: this.httpServer }),
         {
+          // Custom plugin logic to handle WS disposal during Apollo shutdown.
           async serverWillStart() {
             return {
               async drainServer() {
@@ -209,7 +255,7 @@ export class GraphqlServer {
         },
         /**
          * Security Plugin: Field Suggestions Masker
-         * Prevents schema mining by masking "Did you mean...?" suggestions in production.
+         * Prevents schema mining by obscuring suggestions.
          */
         ...(config.core.environment.isProd
           ? [
@@ -230,17 +276,21 @@ export class GraphqlServer {
               },
             ]
           : []),
+        // Inline profiling traces for performance tuning.
         ApolloServerPluginInlineTrace({
           includeErrors: { transform: (err) => (config.core.environment.isProd ? null : err) },
         }),
       ],
     });
 
+    // Boot the Apollo engine.
     await this.apolloServer.start();
 
     /**
-     * Distributed Rate Limiting setup.
-     * Only initialized in production to sync limits across multiple horizontal instances.
+     * Distributed Rate Limiting (Redis Store)
+     *
+     * WHY: In a cluster, standard in-memory rate limiting is ineffective as quotas aren't shared.
+     * We use a dedicated Redis instance to track IP-based and user-based quotas across all nodes.
      */
     if (config.core.environment.isProd) {
       this.rateLimitClient = createClient({
@@ -262,7 +312,7 @@ export class GraphqlServer {
       this.rateLimitClient.on('ready', () => {
         this.context.logger.info('Connected to Rate Limit Redis');
 
-        // Start manual heartbeat to prevent idle timeouts.
+        // Start manual heartbeat.
         const heartbeatInterval = setInterval(async () => {
           if (this.rateLimitClient?.isOpen) {
             try {
@@ -279,11 +329,13 @@ export class GraphqlServer {
       await this.rateLimitClient.connect();
     }
 
+    // Finalize the middleware pipeline.
     this.applyMiddlewares();
 
     const host = config.core.network.host;
     const port = config.core.network.port;
 
+    // Start listening for connections.
     await new Promise<void>((resolve) => this.httpServer.listen(port, host, resolve));
 
     this.context.logger.info(`GraphQL server ready at http://${host}:${port}`);
@@ -291,21 +343,34 @@ export class GraphqlServer {
   }
 
   /**
-   * Graceful Shutdown Procedure
-   * Hierarchical closure: Server -> Redis -> HTTP
+   * stop
+   *
+   * Implements a rigorous graceful shutdown procedure to protect in-flight requests.
+   *
+   * HOW IT WORKS:
+   * 1. Stops the Apollo Server engine first to stop accepting new GraphQL operations.
+   * 2. Quits the distributed rate-limit Redis client.
+   * 3. Closes the raw HTTP server, allowing pending TCP connections to drain.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Data Integrity:** Ensuring all pending resolvers finish their execution preventing partial state writes.
+   * 2. **Professional Drainage:** Using 'quit()' on Redis ensures any buffered commands are flushed before the client disconnects.
    */
-  public async stop() {
+  public async stop(): Promise<void> {
     this.context.logger.info('Stopping GraphQL server...');
 
     try {
+      // Shutdown the Apollo engine.
       if (this.apolloServer) {
         await this.apolloServer.stop();
       }
 
+      // Close state store connections.
       if (this.rateLimitClient) {
         await this.rateLimitClient.quit();
       }
 
+      // Close the HTTP listener.
       await new Promise<void>((resolve, reject) => {
         this.httpServer.close((err) => {
           if (err) return reject(err);
@@ -321,10 +386,27 @@ export class GraphqlServer {
   }
 
   /**
-   * Express Middleware Pipeline
-   * Ordered for performance and security: Compression -> CORS -> Security Headers -> Rate Limit -> Apollo
+   * applyMiddlewares
+   *
+   * Configures the Express middleware pipeline in a specific order optimized for security and performance.
+   *
+   * HOW IT WORKS:
+   * 1. Enables Gzip compression for smaller payload transfers.
+   * 2. Configures CORS to restrict API access to trusted origins.
+   * 3. Mounts security headers (Helmet) in production.
+   * 4. Injects per-request UUIDs (requestID) for trace correlation.
+   * 5. Mounts health-check and JWKS public endpoints.
+   * 6. Appends the distributed Redis rate limiter.
+   * 7. Finally, integrates the Apollo Server middleware at the '/graphql' path.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Compression First:** Compressing the stream early on preserves CPU cycles further down the pipe and reduces latency.
+   * 2. **Security Headers:** Helmet is essential for preventing XSS, Clickjacking, and other common web vulnerabilities.
+   * 3. **Distributed Rate Limiting:** Protecting the '/graphql' endpoint with Redis ensures cluster-wide protection against brute-force or DoS attacks.
+   * 4. **Tracing:** Adding 'requestID' early allows us to associate all logs and Sentry errors from this request with a single unique identifier.
    */
-  public applyMiddlewares() {
+  public applyMiddlewares(): void {
+    // WHY: Significant bandwidth savings for large JSON payloads.
     this.app.use(compression());
 
     const corsOptions = {
@@ -333,14 +415,16 @@ export class GraphqlServer {
       optionsSuccessStatus: 200,
     };
 
+    // WHY: Permisive CORS can lead to CSRF; we restrict it based on configuration.
     this.app.use(cors(corsOptions));
 
+    // WHY: Standard security hardening for production Express apps.
     if (config.core.environment.isProd) {
-      this.app.use(helmet()); // Sets various HTTP headers for security (CSP, HSTS, etc.)
+      this.app.use(helmet());
     }
 
     this.app.use(express.json());
-    this.app.use(requestID()); // Injects a unique requestId into every request.
+    this.app.use(requestID()); // WHY: Injects 'req.id' for correlation across distributed services.
 
     // Health check endpoint for Orchestrator (K8s/ALB)
     this.app.get('/healthz', getHealthStatus);
@@ -350,15 +434,17 @@ export class GraphqlServer {
 
     /**
      * Production Rate Limiter (Distributed)
-     * Uses Redis store to track quotas across all nodes.
-     * 10x higher quota for authenticated users to prioritize real customers.
+     *
+     * HOW: Uses a sliding-window algorithm backed by Redis.
+     * WHY: Authenticated users get a 10x higher quota to ensure legitimate business traffic is prioritized over anonymous scrapers.
      */
     if (config.core.environment.isProd && this.rateLimitClient) {
       this.app.use(
         '/graphql',
         rateLimit({
-          windowMs: 15 * 60 * 1000,
+          windowMs: 15 * 60 * 1000, // 15 minutes window.
           max: (req: express.Request) => {
+            // WHY: Prioritize authenticated clients with higher limits.
             if (req.headers.authorization) {
               return 1000;
             }
@@ -367,6 +453,7 @@ export class GraphqlServer {
           standardHeaders: 'draft-7',
           legacyHeaders: false,
           store: new RedisStore({
+            // HOW: Directly uses the 'rateLimitClient' for Redis commands.
             sendCommand: (...args: string[]) => this.rateLimitClient!.sendCommand(args),
           }),
           message: {
@@ -374,10 +461,12 @@ export class GraphqlServer {
             code: 'TOO_MANY_REQUESTS',
           },
           handler: (req, res, _next, options) => {
+            // WHY: Alerting on rate limit breaches helps identify potential attacks early.
             this.context.logger.warn({ ip: req.ip, user: req.headers.authorization ? 'authenticated' : 'anonymous' }, 'Rate limit exceeded');
             res.status(options.statusCode).send(options.message);
           },
           keyGenerator: (req) => {
+            // WHY: Rate limit based on identity first, then IP as a fallback.
             return req.headers.authorization || req.ip || 'unknown';
           },
         }),
@@ -385,7 +474,9 @@ export class GraphqlServer {
     }
 
     /**
-     * Final integration of Apollo Server with Express.
+     * Final interaction of Apollo Server with Express.
+     *
+     * WHY: We mount it last to ensure all security and tracing middlewares have executed.
      */
     this.app.use(
       '/graphql',
@@ -396,17 +487,34 @@ export class GraphqlServer {
   }
 
   /**
-   * Compiles the GraphQL Schema by reading the .graphql file and loading all resolvers.
+   * createSchema
+   *
+   * Compiles the executable GraphQL schema from flat files and dynamic transformers.
+   *
+   * HOW IT WORKS:
+   * 1. Reads the 'schema.graphql' SDL file from the gateway directory.
+   * 2. Loads all resolvers (Queries, Mutations, etc.) via 'getResolvers'.
+   * 3. Combines them using 'makeExecutableSchema'.
+   * 4. Injects field-level security directives (Auth/RBAC).
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **SDL-First:** Keeping the schema in a separate file makes it language-agnostic and easier to share with consumers.
+   * 2. **Modular Architecture:** Directive transformers allow us to keep authorization logic separate from business logic.
    */
-  public async createSchema() {
+  public async createSchema(): Promise<GraphQLSchema> {
+    // Load the raw SDL content.
     const typeDefs = await fs.promises.readFile(path.join(process.cwd(), 'gateways', config.gateway.name, 'schema.graphql'), 'utf-8');
 
+    // Initial schema construction.
     let schema = makeExecutableSchema({
       typeDefs,
       resolvers: await this.getResolvers(),
     });
 
-    // Apply directive transformers for Auth and RBAC
+    /**
+     * Directive Instrumentation
+     * WHY: We programmatically wrap resolvers with our security logic.
+     */
     schema = authDirectiveTransformer(schema);
     schema = roleDirectiveTransformer(schema);
 
@@ -414,19 +522,39 @@ export class GraphqlServer {
   }
 
   /**
+   * registerSchemas
+   *
    * Registers Avro schemas for Kafka data streaming if required by resolvers.
+   *
+   * HOW: Delegates schema registration to the dataStreaming dependency (Kafka).
+   * WHY: Ensures that any resolver using Kafka events has the necessary schemas registered in the Schema Registry before execution.
+   *
    * @param schemas List of schema names to register.
    */
-  public async registerSchemas(schemas: Array<string>) {
+  public async registerSchemas(schemas: Array<string>): Promise<void> {
     await this.context.dataStreaming?.registerSchemas(schemas);
   }
 
   /**
-   * Autoloads all resolvers (Queries, Mutations, Subscriptions) from the gateway directory.
+   * getResolvers
+   *
+   * Implements a dynamic auto-loading registry for GraphQL resolvers.
+   *
+   * HOW IT WORKS:
+   * 1. Uses 'glob' to find all '.ts' files in the gateway's queries, mutations, subscriptions, and types folders.
+   * 2. Programmatically imports each file and instantiates the resolver class.
+   * 3. Maps the 'resolve' methods into a standard GraphQL resolver map.
+   * 4. Automatically registers any Kafka schemas used by the resolvers.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Developer Velocity:** No need to manually import every new resolver. Adding a file to the correct folder is sufficient.
+   * 2. **Modularity:** Encourages single-responsibility classes for each GraphQL operation.
+   * 3. **Type Safety:** Enforces the use of IQueryResolver, IMutationResolver, etc., interfaces during registration.
    */
-  public async getResolvers() {
+  public async getResolvers(): Promise<Record<string, any>> {
     let resolvers: Record<string, any> = {};
 
+    // WHY: Glob pattern matching allows us to support dynamic feature expansion without changing core server code.
     const queryPaths = await glob(`${process.cwd()}/gateways/${config.gateway.name}/queries/*.ts`);
     const mutationPaths = await glob(`${process.cwd()}/gateways/${config.gateway.name}/mutations/*.ts`);
     const subscriptionPaths = await glob(`${process.cwd()}/gateways/${config.gateway.name}/subscriptions/*.ts`);
@@ -435,20 +563,26 @@ export class GraphqlServer {
     const unionPaths = await glob(`${process.cwd()}/gateways/${config.gateway.name}/unions/*.ts`);
     const typePaths = await glob(`${process.cwd()}/gateways/${config.gateway.name}/types/*.ts`);
 
+    /**
+     * Inner helper to process Query resolvers.
+     */
     const getQueryResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
       const type = 'Query';
-
       obj[type] = {};
 
       for (const p of paths) {
+        // Dynamic import logic.
         const Resolver = await import(p);
         const resolverInstance: IQueryResolver = new Resolver.default();
 
+        // WHY: Ensure any required Kafka schemas are ready before use.
         await this.registerSchemas(resolverInstance.useSchemas);
 
+        // Map the method to the schema name.
         obj[type][resolverInstance.name] = resolverInstance.resolve;
       }
 
+      // Cleanup: Remove the Type if no resolvers were successfully loaded.
       if (Object.keys(obj[type]).length === 0) {
         delete obj[type];
       }
@@ -456,9 +590,11 @@ export class GraphqlServer {
       return obj;
     };
 
+    /**
+     * Inner helper to process Mutation resolvers.
+     */
     const getMutationResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
       const type = 'Mutation';
-
       obj[type] = {};
 
       for (const p of paths) {
@@ -477,9 +613,13 @@ export class GraphqlServer {
       return obj;
     };
 
+    /**
+     * Inner helper to process Subscription resolvers.
+     *
+     * WHY: Subscriptions use the 'withFilter' helper to handle asynchronous event iteration.
+     */
     const getSubscriptionResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
       const type = 'Subscription';
-
       obj[type] = {};
 
       for (const p of paths) {
@@ -488,6 +628,7 @@ export class GraphqlServer {
 
         const resolverParams = resolverInstance.useFilter();
 
+        // HOW: We wrap the iterator with the user-defined filter for fine-grained subscription control.
         const resolverHandler = withFilter(resolverParams.iterator, resolverParams.filter);
 
         obj[type][resolverInstance.name] = { subscribe: resolverHandler };
@@ -500,6 +641,9 @@ export class GraphqlServer {
       return obj;
     };
 
+    /**
+     * Inner helper to process custom types, scalars, and interfaces.
+     */
     const getTypeResolvers = async (paths: Array<string>, obj: Record<string, any>): Promise<Record<string, any>> => {
       for (const p of paths) {
         const Resolver = await import(p);
@@ -511,6 +655,7 @@ export class GraphqlServer {
       return obj;
     };
 
+    // Sequential loading of all resolver types.
     resolvers = await getTypeResolvers(customScalarPaths, resolvers);
     resolvers = await getTypeResolvers(interfacePaths, resolvers);
     resolvers = await getTypeResolvers(unionPaths, resolvers);
@@ -519,6 +664,7 @@ export class GraphqlServer {
     resolvers = await getMutationResolvers(mutationPaths, resolvers);
     resolvers = await getSubscriptionResolvers(subscriptionPaths, resolvers);
 
+    // Guard: A GraphQL schema without any root operations is technically valid but practically useless.
     if (!resolvers.Query && !resolvers.Mutation && !resolvers.Subscription) {
       throw new Error('At least one Query, Mutation or Subscription resolver is required.');
     }
@@ -527,11 +673,22 @@ export class GraphqlServer {
   }
 
   /**
-   * Generates the context for each HTTP request.
-   * Handles authentication, locale setting, and DataLoader initialization.
+   * getRequestContext
+   *
+   * Generates the request-scoped context for each incoming HTTP GraphQL operation.
+   *
+   * HOW IT WORKS:
+   * 1. Extracts the token and locale from headers.
+   * 2. Performs authentication to identify the user.
+   * 3. Instantiates fresh DataLoaders for the request to ensure a clean cache.
+   * 4. Populates the 'currentUser' object for downstream resolvers and directives.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Request Isolation:** Returning a fresh object for every request prevents cross-request data leakage.
+   * 2. **Contextual Enrichment:** Centralizing header extraction (Locale, Idempotency) ensures all resolvers have access to shared metadata.
    */
   public getRequestContext() {
-    return async ({ req }: { req: any }) => {
+    return async ({ req }: { req: express.Request & { id?: string } }): Promise<{ context: Context; idempotencyKey: string }> => {
       const context = { ...this.context };
       const token = req.headers.authorization || '';
       const locale = req.headers['accept-language'] || '';
@@ -539,15 +696,19 @@ export class GraphqlServer {
       const query = req.body?.query || '';
       const requestId = req.id;
 
+      // Identify the user.
       const user = await this.authenticate(token, query);
 
+      // Support multi-lingual responses if requested.
       if (locale) {
         context.i18n?.setLocale(locale);
       }
 
+      // WHY: DataLoaders must be request-scoped to prevent stale data between different user requests.
       context.dataLoaders = createDataLoaders(context);
       context.requestId = requestId;
 
+      // HOW: Map the verified user details into the standardized ICurrentUser interface.
       context.currentUser = {
         token,
         id: user?.id,
@@ -559,10 +720,15 @@ export class GraphqlServer {
   }
 
   /**
-   * Generates the context for WebSocket subscriptions.
+   * getSubscriptionContext
+   *
+   * Generates a persistent context for stateful WebSocket connections.
+   *
+   * HOW: Similar to HTTP context but pulls 'connectionParams' from the WebSocket handshake.
+   * WHY: Subscriptions are long-lived; the context is created once at connection time (or on parameter change).
    */
   public getSubscriptionContext() {
-    return async (ctx: any) => {
+    return async (ctx: { connectionParams?: Record<string, unknown>; payload?: { query?: string } }): Promise<{ context: Context; idempotencyKey: string }> => {
       const context = { ...this.context };
       const token = ctx.connectionParams?.authorization as string | '';
       const locale = ctx.connectionParams?.acceptLanguage as string | '';
@@ -571,6 +737,7 @@ export class GraphqlServer {
 
       const user = await this.authenticate(token, query);
 
+      // Guard: Trace anonymous WebSocket connections as they might be an indicator of misconfiguration.
       if (user === null && token === undefined) {
         this.context.logger.warn('WebSocket connection without authorization token.');
       }
@@ -592,34 +759,47 @@ export class GraphqlServer {
   }
 
   /**
-   * Authenticates a user via JWS and checks for JTI revocation.
-   * @param token The JWS token.
-   * @param query The GraphQL query string.
+   * authenticate
+   *
+   * Validates JWS tokens and implements secondary stateful verification via JTI revocation.
+   *
+   * HOW IT WORKS:
+   * 1. Skips authentication for Introspection queries (optional security policy).
+   * 2. Performs cryptographic signature verification using ES512 keys.
+   * 3. Checks the 'jti' (JWT ID) against a Redis-based blacklist.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Hybrid Security:** Combines stateless (cryptography) and stateful (revocation) auth for maximum safety.
+   * 2. **Logout Support:** JWS tokens are inherently non-revocable until expiry; the JTI blacklist enables immediate logout functionality.
+   * 3. **Observability:** Warns on revoked tokens to help monitor for potential session hijacking attempts.
+   *
+   * @param token - The raw Authorization header string.
+   * @param query - The incoming GraphQL operation string.
+   * @returns A decoded user object or null if anonymous/invalid.
    */
-  public async authenticate(token: string, query?: string) {
+  public async authenticate(token: string, query?: string): Promise<Partial<ICurrentUser> | null> {
+    // WHY: Introspection is often needed by IDE tools without full auth in dev environments.
     if (query?.includes('IntrospectionQuery')) {
       return null;
     }
 
-    // Authenticating request
-
+    // Attempt cryptographic verification.
     const verified = await verifyJWS(token);
 
     if (verified) {
-      // Token signature verified
-
       /**
-       * Security: Revocation check.
-       * Even if the token is cryptographically valid, we check if its JTI is in our Redis blacklist (logout store).
+       * JTI Revocation Check
+       * WHY: This is critical for preventing the use of tokens after a user has logged out or their session was terminated.
        */
       if (verified.payload.jti) {
+        // HOW: Perform a fast O(1) existence check in the Redis 'tokens' database.
         const exists = await this.context.memoryDatabase?.exists(verified.payload.jti);
 
         if (exists) {
-          this.context.logger.warn({ jti: verified.payload.jti }, 'JTI from token was revoked');
+          this.context.logger.warn({ jti: verified.payload.jti }, 'Token JTI was revoked via logout store');
 
           throwGraphQLError({
-            message: 'Invalid token',
+            message: 'Invalid or expired session',
             code: 'UNAUTHENTICATED',
             type: 'INVALID_TOKEN_ERROR',
             displayable: true,
@@ -627,8 +807,7 @@ export class GraphqlServer {
         }
       }
 
-      // Authentication successful
-
+      // Map verified payload to internal User structure.
       return {
         id: verified.payload.sub as string,
         role: verified.payload.role as Role,
@@ -641,80 +820,100 @@ export class GraphqlServer {
 }
 
 /**
- * Bootstraps the entire GraphQL Server ecosystem.
- * Factory pattern used for clean dependency injection and life-cycle management.
+ * createGraphQLServer
+ *
+ * High-level orchestration factory to bootstrap the entire GraphQL infrastructure.
+ *
+ * HOW IT WORKS:
+ * 1. Loads all framework dependencies (DB, Kafka, PubSub).
+ * 2. Establishes infrastructure connections.
+ * 3. Initializes the 'GraphqlServer' instance.
+ * 4. Registers OS signal handlers for SIGINT/SIGTERM.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Inversion of Control:** Decentralizing the server creation makes it easier to mock for integration tests.
+ * 2. **Resilience:** Implements a sophisticated 'gracefulShutdown' that ensures all buffers are flushed before the process exits.
+ * 3. **Lifecycle Management:** Centralizes the initialization of shared singletons like memoryDatabase and pubSub.
+ *
+ * @param context - The initial system context.
+ * @returns An initialized and listening GraphqlServer instance.
  */
 export const createGraphQLServer = async (context: Context): Promise<GraphqlServer> => {
+  // Load shared system dependencies using the context-based DI pattern.
   const deps = createDependencies(context);
-
   context = await deps.load();
 
-  context.logger.info('All system dependencies loaded successfully');
+  context.logger.info('Gateway dependencies loaded successfully');
 
-  // Establish all infrastructure connections
+  // Establish persistent connections.
   await context.database?.connect();
 
+  // WHY: We use a dedicated Redis database (tokens db) for session/JTI storage to avoid key collisions.
   const memoryDatabase = createMemoryDatabase(context, config.data.redis.tokens);
-
   await memoryDatabase.connect();
 
+  // Initialize GraphQL-specific dependencies.
   const pubSub = createPubSub(context);
-
   const publisher = await createPublisher(context);
-
   await publisher.connectPublisher();
 
+  // Merge infrastructure clients into the context for resolver access.
   context = { ...context, dataStreaming: publisher, pubSub, memoryDatabase };
 
+  // Create the server instance.
   const server = new GraphqlServer(context);
 
-  let isShuttingDown = false;
+  // Start the server (this awaits the HTTP 'listen' event).
+  await server.start();
 
   /**
-   * MISSION CRITICAL: Graceful Shutdown implementation.
-   * Handles OS termination signals to ensure zero-downtime deployments and data integrity.
+   * Graceful Shutdown Implementation
+   *
+   * WHY: Critical for Kubernetes zero-downtime rolling updates.
+   * If we don't drain properly, K8s will forcibly kill the process, potentially cutting off resolvers mid-write.
    */
+  let isShuttingDown = false;
   const gracefulShutdown = async (signal: string) => {
+    // Prevent re-entry if multiple signals are received simultaneously.
     if (isShuttingDown) return;
     isShuttingDown = true;
 
-    context.logger.info(`Received ${signal}. Shutting down GraphQL server gracefully...`);
+    context.logger.info(`Received ${signal}. Starting coordinated shutdown...`);
 
-    /**
-     * Watchdog: Hard exit after 10s if the server hangs during drainage.
-     */
+    // Guard: Hard exit if the cleanup hangs for more than 10 seconds.
     const forceExit = setTimeout(() => {
-      context.logger.error('Shutdown timed out, forcing exit');
+      context.logger.error('Shutdown exceeded timeout; forcing process.exit(1)');
       process.exit(1);
     }, 10000);
 
     try {
-      // 1. Drain Apollo and HTTP Ingress
+      // 1. Stop accepting operations and drain HTTP.
       await server.stop();
 
-      // 2. Disconnect from Message Bus
+      // 2. Safely disconnect from the Message Bus (Kafka).
       if (context.dataStreaming) {
         await (context.dataStreaming as any).disconnectPublisher();
       }
 
-      // 3. Disconnect from State Stores
+      // 3. Close State Store connections (Redis/Prisma).
       await memoryDatabase.disconnect();
       await context.database?.disconnect();
 
-      // 4. Final dependencies and logger flush
+      // 4. Final framework cleanup and error buffer flush.
       await deps.close();
       await flushErrors();
 
+      // Cleanup watchdog.
       clearTimeout(forceExit);
-      context.logger.info('GraphQL server shutdown complete');
+      context.logger.info('GraphQL Gateway shutdown successfully completed.');
       process.exit(0);
     } catch (error) {
-      context.logger.error(error, 'Error during graceful shutdown');
+      context.logger.error(error, 'Crash during graceful shutdown');
       process.exit(1);
     }
   };
 
-  // Listen for Orchestrator (K8s/Docker) termination signals.
+  // Register listeners for OS termination signals.
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 

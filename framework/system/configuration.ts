@@ -1,11 +1,14 @@
 // Module imports
-import { cleanEnv, str } from 'envalid';
+import { cleanEnv, str } from 'envalid'; // Schema-based environment variable validator for Node.js.
 
 /**
  * ISystemConfiguration Interface
  *
- * Defines the structure of the System-specific configuration.
- * This domain handles core infrastructure settings, including security keys.
+ * Defines the contract for core system infrastructure settings.
+ *
+ * WHY:
+ * 1. **Security:** Centralizes access to mission-critical cryptographic keys.
+ * 2. **Type Safety:** Ensures that the application fails fast if REQUIRED environment variables are missing.
  */
 export interface ISystemConfiguration {
   jws: {
@@ -15,11 +18,15 @@ export interface ISystemConfiguration {
 }
 
 /**
- * Internal cache for the validated configuration.
- * Prevents redundant validation calls on every property access.
+ * Internal Cache
+ * WHY: High-performance access to environment variables by avoiding redundant validation.
  */
 let cachedConfig: ISystemConfiguration | null = null;
 
+/**
+ * getValidatedConfig
+ * HOW: Uses 'envalid' to strictly sanitize and typeset raw process.env inputs.
+ */
 const getValidatedConfig = (): ISystemConfiguration => {
   if (!cachedConfig) {
     const env = cleanEnv(process.env, {
@@ -39,12 +46,16 @@ const getValidatedConfig = (): ISystemConfiguration => {
 };
 
 /**
- * System Domain Configuration
+ * systemConfig
+ *
+ * Distributed configuration object for the System domain.
  *
  * HOW IT WORKS:
- * Uses JavaScript getters to trigger validation ONLY when a property is accessed.
- * This "lazy loading" pattern prevents the application from crashing at boot time
- * unless the system domain logic is actually invoked.
+ * Uses ES6 getters to implement "Lazy Loading". Validation only occurs if the property is actually used.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Efficiency:** Reduces startup overhead by deferring validation.
+ * 2. **Resilience:** Prevents circular dependency crashes during the bootstrap phase.
  */
 export const systemConfig: ISystemConfiguration = {
   get jws() {

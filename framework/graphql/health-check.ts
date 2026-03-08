@@ -1,35 +1,34 @@
 // Module imports
-import { Request, Response } from 'express';
+import { Request, Response } from 'express'; // Standard HTTP types for our health-check endpoint.
 
 /**
- * REST Health Check Handler for GraphQL Gateway
+ * getHealthStatus
+ *
+ * REST Health Check Handler for the GraphQL Gateway.
  *
  * HOW IT WORKS:
- * This function returns a simple JSON 200 OK response.
- * It is mounted at `/healthz` on the Express server.
+ * 1. Returns a simple JSON 200 OK status.
+ * 2. Includes a timestamp and a dummy mapping of internal services.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Kubernetes Probes:** K8s uses Liveness and Readiness probes to manage pod lifecycle.
- *    A simple 200 OK indicates the HTTP server is up and accepting connections.
- * 2. **Deep vs. Shallow Checks:** This is a "shallow" check. It confirms the process is alive.
- *    For a "deep" check (DB connectivity, Redis status), we might expand this, but
- *    shallow checks are preferred for Liveness to prevent cascading restarts during
- *    transient infrastructure blips.
- * 3. **Load Balancers:** ALBs/ELBs use this to route traffic only to healthy instances.
+ * 1. **Kubernetes Observability:** This endpoint is designed specifically for Liveness and Readiness probes.
+ * 2. **Shallow Health Checks:** We intentionally keep this check "shallow" by not awaiting complex DB queries. This prevents a temporary DB latency spike from triggering a catastrophic cascade of container restarts.
+ * 3. **Infrastructure Readiness:** Load balancers use this to determine if the node is capable of routing HTTP traffic before adding it to the pool.
  *
- * @param req - Express Request
- * @param res - Express Response
+ * @param req - Incoming Express Request.
+ * @param res - Outgoing Express Response.
+ * @returns 200 OK with system status metadata.
  */
-export function getHealthStatus(req: Request, res: Response) {
-  // Return a structured status.
-  // In the future, this can be expanded to check critical dependencies if 'readiness' requires it.
+export function getHealthStatus(req: Request, res: Response): Response {
+  // WHY: A structured JSON response facilitates machine parsing by monitoring agents (e.g., Prometheus/Datadog).
   return res.status(200).json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
+    status: 'ok', // HOW: Hardcoded 'ok' for manual/shallow verification.
+    timestamp: new Date().toISOString(), // WHY: Useful for detecting clock drift or frozen processes.
     services: {
-      database: true, // Placeholder for actual check
-      inMemoryDb: true, // Placeholder for actual check
-      messageProcessing: true, // Placeholder for actual check
+      // Placeholder checks. In a production readiness probe, these would be linked to real health-check dependency results.
+      database: true,
+      inMemoryDb: true,
+      messageProcessing: true,
     },
   });
 }

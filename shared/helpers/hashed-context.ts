@@ -1,32 +1,27 @@
 // Module imports
-import * as crypto from 'node:crypto'; // Node.js crypto module for hashing.
+import * as crypto from 'node:crypto'; // Native high-performance cryptography module for secure hashing.
 
 // Application imports
-import { generateUUID } from '@framework/helpers/uuid'; // Helper for generating unique identifiers.
+import { generateUUID } from '@framework/helpers/uuid'; // Utility to ensure high-entropy uniqueness in every call.
 
 /**
- * generateHashedContext Helper
+ * generateHashedContext
+ *
+ * Generates a high-entropy, cryptographically secure correlation string.
  *
  * HOW IT WORKS:
- * Combines a userId, walletId, and a fresh UUID into a single string,
- * then hashes it using the SHA-256 algorithm to create a unique,
- * deterministic (per call), and secure context string.
+ * 1. Aggregates the business identifiers (userId, walletId) with a fresh, random UUID.
+ * 2. Computes the SHA-256 Digest of the combined string.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Security:** Using SHA-256 ensures the resulting string is one-way and irreversible.
- * 2. **Uniqueness:** Including a UUID guarantees that even for the same user and wallet,
- *    each generated context will be unique.
- * 3. **Consistency:** Centralizing this logic ensures all parts of the application
- *    generate these contexts in the same format.
- *
- * @param userId The unique identifier of the user.
- * @param walletId The unique identifier of the wallet.
- * @returns A hex-encoded SHA-256 string.
+ * 1. **Idempotency:** The combination of IDs and a UUID creates a unique "fingerprint" for a specific transaction attempt.
+ * 2. **Security:** SHA-256 is used to generate a fixed-length string that is difficult to reverse, protecting the underlying ID structure in external logs.
+ * 3. **Observability:** Serves as a searchable identifier across different service boundaries.
  */
 export const generateHashedContext = (userId: string, walletId: string): string => {
-  // 1. Create the raw input string: userId-walletId-uuid
-  const rawInput = `${userId}-${walletId}-${generateUUID()}`;
+  // Aggregate data into a raw input string.
+  const rawInput: string = `${userId}-${walletId}-${generateUUID()}`;
 
-  // 2. Create the SHA-256 hash
+  // Generate and return the hex-encoded hash.
   return crypto.createHash('sha256').update(rawInput).digest('hex');
 };

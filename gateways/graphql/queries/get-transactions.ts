@@ -1,34 +1,37 @@
 // Application imports
-import { GetTransactionsRequest, TransactionImplementation } from '@domains/cashflows/transactions/implementations/transaction';
-import { IQueryResolver, IResolverParams } from '@framework/interfaces/graphql';
-import { ImplementationMode } from '@framework/interfaces/implementation';
+import { GetTransactionsRequest, TransactionImplementation } from '@domains/cashflows/transactions/implementations/transaction'; // Domain logic for transactions.
+import { IQueryResolver, IResolverParams } from '@framework/interfaces/graphql'; // GraphQL resolver contracts.
+import { ImplementationMode } from '@framework/interfaces/implementation'; // Operational mode.
 
 /**
  * GetTransactionsQueryResolver
  *
- * This class handles the GraphQL query for getting transactions.
+ * Retrieves a paginated list of user transactions (deposits, withdrawals, etc.).
+ *
+ * HOW IT WORKS:
+ * Maps the GraphQL pagination arguments to the 'TransactionImplementation' domain logic.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Auditability:** Transactions are core financial events and must be retrieved through a vetted domain service.
  */
 export default class GetTransactionsQueryResolver implements IQueryResolver {
-  public readonly name = 'getTransactions';
-  public readonly useSchemas = [];
+  public readonly name = 'getTransactions'; // HOW: Defined in 'schema.graphql'.
+  public readonly useSchemas = []; // WHY: No Kafka registration needed for this query.
 
   /**
-   * Resolve
+   * resolve
    *
-   * @param _parent The parent object
-   * @param args The query arguments
-   * @param contextValue The context value
-   * @param _info The query info
-   * @returns The query result
+   * HOW IT WORKS:
+   * 1. Logs the query for tracing.
+   * 2. Delegates to TransactionImplementation.getTransactions() with pagination args.
    */
   resolve: IResolverParams = (_parent, args: GetTransactionsRequest, contextValue, _info) => {
-    // Log the query execution
+    // WHY: Monitors high-frequency paginated requests for performance tuning.
     contextValue?.context.logger.debug('get transactions query executed');
 
-    // Instantiate the transaction implementation
+    // HOW: Injects context to enable DB access.
     const transaction = new TransactionImplementation(ImplementationMode.GraphQL, contextValue?.context);
 
-    // Return the result of the getTransactions method
     return transaction.getTransactions(args);
   };
 }

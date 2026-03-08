@@ -7,21 +7,29 @@ import { Footer } from '@emails/components/welcome/Footer';
 import { WelcomeEmailI18n, defaultI18n } from '@emails/components/welcome/Locales';
 
 /**
- * WelcomeEmail Component
+ * WelcomeEmail
  *
  * A high-fidelity, production-ready welcome email template for the Wealth ecosystem.
- * Responsive design using React Email Tailwind component.
+ *
+ * HOW IT WORKS:
+ * 1. Uses '@react-email/components' to define a cross-client compatible HTML structure.
+ * 2. Implements a responsive layout via the 'Tailwind' component with custom brand tokens.
+ * 3. Leverages localized props to provide a personalized experience for global users.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Component-Driven Design:** By breaking the email into sub-components (Header, Hero, Features, Footer), we ensure reusable design tokens and easier maintenance.
+ * **Visual Excellence:** The custom Tailwind config anchors the email design to the core Wealth brand identity (Gold/Teal/Dark).
  */
 
 interface WelcomeEmailProps {
-  userFirstname?: string;
+  userFirstname?: string; // WHY: Personalization token for high engagement.
   header?: WelcomeEmailI18n['header'];
   hero?: WelcomeEmailI18n['hero'];
   features?: WelcomeEmailI18n['features'];
-  cta?: WelcomeEmailI18n['cta'];
+  cta?: WelcomeEmailI18n['cta']; // WHY: Direct link to the main product dashboard.
   closing?: WelcomeEmailI18n['closing'];
   footer?: WelcomeEmailI18n['footer'];
-  preview?: string;
+  preview?: string; // WHY: Subject line preview text to improve open rates.
 }
 
 export const WelcomeEmail = ({

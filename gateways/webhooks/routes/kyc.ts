@@ -1,9 +1,9 @@
 // Application imports
-import { kycWebhookSchema } from '@domains/cashflows/kyc/schemas';
-import { kycWebhookTopic } from '@domains/cashflows/kyc/topics';
-import { deriveIdempotencyKey } from '@framework/helpers/derive-idempotency-key';
-import { Context } from '@framework/interfaces/context';
-import { IRoute } from '@framework/interfaces/route';
+import { kycWebhookSchema } from '@domains/cashflows/kyc/schemas'; // Avro schema for Kafka serialization.
+import { kycWebhookTopic } from '@domains/cashflows/kyc/topics'; // Kafka topic for KYC events.
+import { deriveIdempotencyKey } from '@framework/helpers/derive-idempotency-key'; // WHY: Ensures idempotent processing in consumers.
+import { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { IRoute } from '@framework/interfaces/route'; // Webhook route contract.
 
 // Module imports
 import { Context as RequestContext } from 'hono';
@@ -24,17 +24,17 @@ export default class KYCRoute implements IRoute {
   /**
    * HTTP method for the route.
    */
-  public readonly method: string = 'POST';
+  public readonly method: string = 'POST'; // HOW: Webhooks are always POST as per provider.
 
   /**
    * Endpoint path.
    */
-  public readonly path: string = '/kyc';
+  public readonly path: string = '/kyc'; // WHY: Predictable endpoint specifically for identity events.
 
   /**
    * Middleware stack for this route.
    */
-  public readonly useMiddlewares: Array<string> = ['gateways/webhooks/middlewares/kyc'];
+  public readonly useMiddlewares: Array<string> = ['gateways/webhooks/middlewares/kyc']; // WHY: Enforces strict cryptographic validation before reaching the handler.
 
   /**
    * Avro schemas used by this route.
@@ -42,19 +42,22 @@ export default class KYCRoute implements IRoute {
   public readonly useSchemas: Array<string> = [kycWebhookSchema];
 
   /**
-   * Handles the incoming KYC webhook.
+   * handler
    *
-   * @param context Application context.
-   * @param requestContext Hono request context.
-   * @returns A 200 OK response.
+   * HOW IT WORKS:
+   * 1. Extracts the pre-validated body from the request.
+   * 2. Publishes a structured event to Kafka for background processing.
+   * 3. Responds with success immediately.
    */
   public async handler(context: Context, requestContext: RequestContext): Promise<Response> {
-    // 1. Retrieve the validated body from the request context.
+    // 1. Retrieve the validated body.
     const body = requestContext.get('webhookBody');
 
+    // WHY: Fast logging for initial event receipt visibility.
     context.logger.info({ session_id: body.session_id, status: body.status }, 'Received verified KYC webhook');
 
-    // 2. Publish the event to Kafka.
+    // 2. Publish to Kafka.
+    // WHY: Decouples the webhook ingestion from heavy state updates, ensuring high availability.
     await context.dataStreaming?.publish({
       topic: kycWebhookTopic,
       schemaName: kycWebhookSchema,
@@ -71,11 +74,13 @@ export default class KYCRoute implements IRoute {
       },
       metadata: {
         user_id: body.vendor_data,
+        // HOW: Derives a unique key to prevent duplicate processing in downstream consumers.
         idempotency_key: deriveIdempotencyKey({ sessionId: body.session_id, status: body.status }),
       },
     });
 
-    // 3. Return 200 OK immediately.
+    // 3. Responds immediately.
+    // WHY: External providers often have short timeouts and will retry if we don't respond quickly.
     return requestContext.json({ success: true }, 200);
   }
 }

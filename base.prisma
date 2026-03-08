@@ -4,11 +4,15 @@
 // Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
 // Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
 
+// datasource
+// HOW: Defines the primary data storage layer (PostgreSQL/CockroachDB).
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url      = env("DATABASE_URL") // WHY: Anchored to environment variables for multi-tenant deployment.
 }
 
+// generator
+// HOW: Transpiles Prisma schemas into a type-safe TypeScript client.
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client-js" // WHY: Provides the 'PrismaClient' used throughout implementation logic.
 }

@@ -1,14 +1,20 @@
 /**
- * Defines the gRPC service targets for the Wallets domain.
- * These targets point to the internal Kubernetes services.
+ * Wallet Services
+ *
+ * Defines the gRPC service discovery targets for the internal Wallets infrastructure.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Internal Load Balancing:** Using Kubernetes DNS (portfolio-wallets-rpc) allows the framework to distribute requests across the wallets cluster efficiently.
  */
 
 /**
- * Target for the Wallets internal gRPC service.
+ * walletsRpcTarget
+ * WHY: Dedicated gRPC endpoint for high-performance, low-latency wallet operations.
  */
 export const walletsRpcTarget = 'portfolio-wallets-rpc:50051';
 
 /**
- * Service name for the Wallets domain.
+ * walletsServiceName
+ * WHY: Logical service identifier used for proto-buffer binding.
  */
 export const walletsServiceName = 'WalletService';

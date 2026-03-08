@@ -63,11 +63,21 @@ const validateSSN = (ssn: string): boolean => {
   return true;
 };
 
+/**
+ * documentUtils
+ *
+ * Centralized configuration registry for regional identity documents.
+ * Covers SSN (USA) and CPF (Brazil).
+ */
 export const documentUtils: Record<DocumentType, DocumentConfig> = {
   SSN: {
     placeholder: '000-00-0000',
     mask: '___-__-____',
-    format: (value: string) => {
+    /**
+     * formatSSN
+     * HOW: Strips non-digits and applies the standard 'xxx-xx-xxxx' pattern.
+     */
+    format: (value: string): string => {
       const v = value.replace(/\D/g, '').slice(0, 9);
       if (v.length <= 3) return v;
       if (v.length <= 5) return `${v.slice(0, 3)}-${v.slice(3)}`;
@@ -78,7 +88,11 @@ export const documentUtils: Record<DocumentType, DocumentConfig> = {
   CPF: {
     placeholder: '000.000.000-00',
     mask: '___.___.___-__',
-    format: (value: string) => {
+    /**
+     * formatCPF
+     * HOW: Strips non-digits and applies the standard 'xxx.xxx.xxx-xx' pattern.
+     */
+    format: (value: string): string => {
       const v = value.replace(/\D/g, '').slice(0, 11);
       if (v.length <= 3) return v;
       if (v.length <= 6) return `${v.slice(0, 3)}.${v.slice(3)}`;
@@ -90,14 +104,16 @@ export const documentUtils: Record<DocumentType, DocumentConfig> = {
 };
 
 /**
- * Helper to get the correct config based on locale or country.
+ * getDocumentConfig
+ * WHY: High-level accessor to retrieve document behavior based on the identified document type.
  */
 export const getDocumentConfig = (type: DocumentType): DocumentConfig => {
   return documentUtils[type];
 };
 
 /**
- * Strips all non-numeric characters from a document string.
+ * cleanDocument
+ * WHY: Sanitization helper to remove formatting junk before persisting to the database.
  */
 export const cleanDocument = (value: string): string => {
   return value.replace(/\D/g, '');

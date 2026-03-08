@@ -3,11 +3,15 @@ import * as React from 'react';
 import { WelcomeEmailI18n } from '@emails/components/welcome/Locales';
 
 /**
- * Hero component for the Welcome email.
+ * Hero
+ *
+ * HOW IT WORKS:
+ * Renders a high-impact welcome message with the user's name and brand gold accents.
+ *
+ * WHY: Establishes a warm, professional tone immediately upon opening the email.
  */
-
 interface HeroProps {
-  userFirstname: string;
+  userFirstname: string; // WHY: Core personalization engine.
   i18n: WelcomeEmailI18n['hero'];
 }
 

@@ -2,28 +2,31 @@
  * Unit Tests for JWS Helper
  *
  * This test suite comprehensively covers the `signJWS`, `verifyJWS`, `getJWKS`,
- * and `getJWTMetadata` functions, including edge cases, invalid inputs,
- * and stress testing for concurrent operations.
+ * and `getJWTMetadata` functions.
  *
- * Mocking Strategy:
- * - We dynamically generate an RSA-2048 keypair to mock `systemConfig`.
- * - We mock `graphqlConfig` to provide default options (issuer, audience, expiration).
- * - We mock `generateUUID` to ensure `jti` is predictably verifiable.
+ * HOW IT WORKS:
+ * 1. Stubs the environment configuration using Jest mocks.
+ * 2. Generates dummy RSA key pairs for cryptographic isolation.
+ * 3. Asserts on both the happy path (valid signatures) and security edge cases (tampering/audience mismatch).
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Security Assurance:** Authentication is a tier-0 component. These tests ensure that changes to 'jose' or the framework don't introduce vulnerabilities.
+ * 2. **Performance Validation:** Includes a stress test to ensure concurrent cache access doesn't cause race conditions.
  */
 
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import * as crypto from 'crypto';
-import pino from 'pino';
+// Module imports
+import { beforeEach, describe, expect, it, jest } from '@jest/globals'; // Import Jest globals for BDD-style testing.
+import * as crypto from 'crypto'; // Import crypto for on-the-fly key generation.
+import pino from 'pino'; // Import pino types for logger mocking.
 
-// Generate a valid RSA key pair for testing purposes BEFORE importing the module under test
-// This ensures that when the mocks are initialized, they have access to valid keys.
+// Generate a valid RSA key pair for testing purposes to avoid dependencies on real environment secrets.
 const { publicKey: testPublicKey, privateKey: testPrivateKey } = crypto.generateKeyPairSync('rsa', {
   modulusLength: 2048,
   publicKeyEncoding: { type: 'spki', format: 'pem' },
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
 });
 
-// Mocking dependencies must happen before importing the actual functions
+// Mocking dependencies to isolate the JWS helper from the actual file system and global config.
 jest.mock('@framework/system/configuration', () => ({
   systemConfig: {
     jws: {
@@ -44,23 +47,23 @@ jest.mock('@framework/graphql/configuration', () => ({
 }));
 
 jest.mock('@framework/helpers/uuid', () => ({
-  generateUUID: jest.fn(() => 'predictable-uuid-1234'),
+  generateUUID: jest.fn(() => 'predictable-uuid-1234'), // Mocking UUID ensures snapshots/assertions are deterministic.
 }));
 
-// Now import the module to be tested
+// Now import the module to be tested.
 import { getJWKS, getJWTMetadata, signJWS, verifyJWS } from './jws';
 
 describe('JWS Helper', () => {
+  // Clear mocks between tests to prevent state leakage (e.g. call counts).
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
   describe('getJWKS()', () => {
     it('should generate a JWK set containing the mock public key', async () => {
-      // HOW: Call getJWKS and inspect the returned array format.
-      // WHY: To ensure the SPKI PEM public key from environment parses successfully into a JWK for verification.
+      // WHY: Verifies the conversion from PEM (SPKI) to JWK (JSON) is compliant.
       const jwks = await getJWKS();
-      expect(jwks).toBeDefined();
+      expect(jwks).not.toBeNull();
       expect(jwks.keys).toBeInstanceOf(Array);
       expect(jwks.keys.length).toBe(1);
 
@@ -68,30 +71,28 @@ describe('JWS Helper', () => {
       expect(key).toHaveProperty('kty', 'RSA');
       expect(key).toHaveProperty('alg', 'RS256');
       expect(key).toHaveProperty('use', 'sig');
-      expect(key).toHaveProperty('kid'); // Thumbprint must be generated
+      expect(key).toHaveProperty('kid'); // Thumbprint must be present for standard verifiers.
     });
   });
 
   describe('signJWS()', () => {
     it('should successfully sign a token with a payload', async () => {
-      // HOW: Call signJWS with a basic payload.
-      // WHY: Verifies the standard happy-path works and outputs a 3-part JWT.
+      // WHY: Standard smoke test for the primary signing function.
       const payload = { userId: '123' };
       const token = await signJWS(payload);
 
       expect(typeof token).toBe('string');
       const parts = token.split('.');
-      expect(parts.length).toBe(3); // Header, Payload, Signature
+      expect(parts.length).toBe(3); // JWT structure: Header.Payload.Signature
     });
 
     it('should apply default issuer and audience from config when not strictly provided', async () => {
-      // HOW: Sign a token without overriding options, then extract metadata.
-      // WHY: Ensures the helper falls back to `graphqlConfig` defaults.
+      // WHY: Verifies the configuration fallback logic works as intended.
       const token = await signJWS({ test: true });
       const decoded = getJWTMetadata(token);
       expect(decoded?.jti).toBe('predictable-uuid-1234');
 
-      // Decoding actual payload to verify issuer/audience
+      // Manual base64 decoding for claim verification.
       const base64Url = token.split('.')[1];
       const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
       const jsonPayload = JSON.parse(Buffer.from(base64, 'base64').toString());
@@ -102,8 +103,7 @@ describe('JWS Helper', () => {
     });
 
     it('should override default issuer and audience if provided in options', async () => {
-      // HOW: Pass explicit options to signJWS.
-      // WHY: For different modules (e.g. cross-service vs user auth), custom scopes might be needed.
+      // WHY: Ensures multitenancy or specific service-to-service auth is possible.
       const token = await signJWS(
         { test: true },
         {
@@ -123,13 +123,12 @@ describe('JWS Helper', () => {
     });
 
     it('should successfully handle extremely large payloads (Stress Testing Payload Size)', async () => {
-      // HOW: Generate an array of 10,000 items and embed it in the payload.
-      // WHY: To guarantee the crypto signing phase does not exceed buffer lengths or fail silently for massive tokens.
+      // WHY: Validates CPU/Memory overhead for complex tokens.
       const largeData = Array.from({ length: 10000 }).map((_, i) => ({ id: i, value: `test-${i}` }));
       const payload = { largeData };
 
       const token = await signJWS(payload);
-      expect(token.length).toBeGreaterThan(100000); // Should be a very bloated string
+      expect(token.length).toBeGreaterThan(100000); // 100KB+ token
 
       const verified = await verifyJWS(token);
       expect(verified).not.toBeNull();
@@ -139,8 +138,7 @@ describe('JWS Helper', () => {
 
   describe('verifyJWS()', () => {
     it('should successfully verify a valid natively signed token', async () => {
-      // HOW: Sign a token then pass it to verifyJWS.
-      // WHY: To ensure asymmetric signing (PKCS#8) and verifying (SPKI) are perfectly aligned.
+      // WHY: End-to-end verification of the internal crypto loop.
       const payload = { test: 'valid' };
       const token = await signJWS(payload);
 
@@ -150,8 +148,7 @@ describe('JWS Helper', () => {
     });
 
     it('should return null and optionally log error when token is structurally malformed', async () => {
-      // HOW: Pass a garbage string lacking JWT periods.
-      // WHY: The application layer should safely receive `null` instead of throwing unhandled exceptions.
+      // WHY: Ensures graceful failure for garbage input.
       const mockLogger = {
         error: jest.fn(),
         debug: jest.fn(),
@@ -164,12 +161,11 @@ describe('JWS Helper', () => {
     });
 
     it('should return null when token has been tampered with (Invalid Signature)', async () => {
-      // HOW: Modify the payload portion of a valid signed JWT.
-      // WHY: To test that the cryptographic RSA signature validation securely rejects manipulation.
+      // WHY: THE MOST CRITICAL SECURITY TEST. Signature tampering must always fail.
       const token = await signJWS({ score: 100 });
       const parts = token.split('.');
 
-      // Tamper the payload: change score to 999
+      // Tamper the payload: change score value while keeping original header/signature.
       const tamperedPayload = Buffer.from(JSON.stringify({ score: 999 })).toString('base64url');
       const tamperedToken = `${parts[0]}.${tamperedPayload}.${parts[2]}`;
 
@@ -184,11 +180,9 @@ describe('JWS Helper', () => {
     });
 
     it('should return null when audience claim does not match', async () => {
-      // HOW: Sign with one audience, verify asserting another audience is expected.
-      // WHY: Guarantee cross-service tokens cannot be used if hijacked for wrong boundaries.
+      // WHY: Prevents token redirection attacks.
       const token = await signJWS({ test: true }, { audience: 'service-a' });
 
-      // Attempt verification enforcing 'service-b'
       const mockLogger = {
         error: jest.fn(),
         debug: jest.fn(),
@@ -200,8 +194,7 @@ describe('JWS Helper', () => {
     });
 
     it('should return null when issuer claim does not match', async () => {
-      // HOW: Sign with one issuer, verify asserting another issuer is expected.
-      // WHY: To prevent accepting tokens signed by a different logical authority.
+      // WHY: Prevents spoofed issuer attacks.
       const token = await signJWS({ test: true }, { issuer: 'auth-server-1' });
 
       const result = await verifyJWS(token, { issuer: 'auth-server-2' });
@@ -211,19 +204,16 @@ describe('JWS Helper', () => {
 
   describe('getJWTMetadata()', () => {
     it('should decode a valid token and return its JTI and EXP without verifying signature', async () => {
-      // HOW: Sign a token and feed it to getJWTMetadata.
-      // WHY: This is heavily used to inspect tokens (e.g. for revocation checks) BEFORE paying the expensive crypto verification cost.
+      // WHY: Fast inspection for rate-limiting/revocation.
       const token = await signJWS({ sample: 'data' });
 
       const metadata = getJWTMetadata(token);
       expect(metadata).toBeDefined();
-      expect(metadata?.jti).toBe('predictable-uuid-1234'); // From our uuid mock
+      expect(metadata?.jti).toBe('predictable-uuid-1234');
       expect(metadata?.exp).toBeGreaterThan(0);
     });
 
     it('should return undefined for entirely invalid or un-decodable tokens', () => {
-      // HOW: Feed garbage to decodeJwt wrapper.
-      // WHY: Assure we don't throw an error upwards and break the request chain.
       const metadata = getJWTMetadata('total-garbage');
       expect(metadata).toBeUndefined();
     });
@@ -231,22 +221,20 @@ describe('JWS Helper', () => {
 
   describe('Concurrency Stress Testing', () => {
     it('should successfully and accurately handle 1,000 concurrent sign and verify operations', async () => {
-      // HOW: Fire 1000 signJWS promises simultaneously, then 1000 verifyJWS promises simultaneously.
-      // WHY: The JWS helper caches the imported Key and JWKS implicitly. A sudden burst of requests
-      // should leverage the cache cleanly without race conditions causing memory/crypto crashes.
+      // WHY: Ensures the memory cache used for Keys/JWKS is thread-safe and performant in Node.js.
       const iterations = 1000;
 
-      // 1. Concurrent Signing
+      // 1. Concurrent Signing burst.
       const signPromises = Array.from({ length: iterations }).map((_, index) => signJWS({ concurrencyId: index }));
 
       const signedTokens = await Promise.all(signPromises);
       expect(signedTokens.length).toBe(iterations);
 
-      // 2. Concurrent Verification
+      // 2. Concurrent Verification burst.
       const verifyPromises = signedTokens.map((token) => verifyJWS(token));
       const verifiedResults = await Promise.all(verifyPromises);
 
-      // Assertions
+      // Verify all results are valid and correctly indexed.
       expect(verifiedResults.length).toBe(iterations);
       verifiedResults.forEach((result, index) => {
         expect(result).not.toBeNull();

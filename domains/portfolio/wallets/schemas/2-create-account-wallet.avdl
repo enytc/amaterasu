@@ -1,7 +1,11 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol CreateAccountWallet {
+  /**
+   * CreateAccountWalletParams
+   * WHY: Signals the intent to create a local account-level record.
+   */
   record CreateAccountWalletParams {
-    int period;
-    string strategy;
+    int period;      // WHY: Propagated from entrypoint for downstream vault calculation.
+    string strategy; // WHY: Maintains consistency across the multi-step saga.
   }
 }

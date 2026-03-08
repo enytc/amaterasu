@@ -1,53 +1,46 @@
-import { VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Business logic implementation.
-import { IMutationResolver, IResolverContext } from '@framework/interfaces/graphql'; // Interface for GraphQL context wrapper.
-import { ImplementationMode } from '@framework/interfaces/implementation'; // Execution mode for domain logic.
-import { VaultStrategyType } from '@prisma/client'; // Strategy profile types.
+import { VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Domain logic for custodial vaults.
+import { IMutationResolver, IResolverContext } from '@framework/interfaces/graphql'; // GraphQL resolver contracts and context.
+import { ImplementationMode } from '@framework/interfaces/implementation'; // operational mode.
+import { VaultStrategyType } from '@prisma/client'; // Common types for strategies.
 
 /**
- * CreateVaultMutation Class
+ * CreateVaultMutation
  *
- * Exposes the custodial wallet and vault creation functionality to the GraphQL API.
- * This resolver acts as a thin wrapper around the domain implementation.
+ * Provisions a new custodial wallet and investment vault for the user.
+ *
+ * HOW IT WORKS:
+ * Instantiates 'VaultImplementation' and delegates the complex wallet orchestration (KMS, TEE) to the domain layer.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Safety:** Vault creation is an idempotent financial operation that must be shielded from the API layer's transient state.
  */
 export default class CreateVaultMutation implements IMutationResolver {
-  /**
-   * The field name in the Mutation type.
-   */
-  public readonly name: string = 'createVault';
+  public readonly name: string = 'createVault'; // HOW: Matches field in Mutation type.
+  public readonly useSchemas: Array<string> = []; // WHY: direct DB persistence in this flow.
 
   /**
-   * Schemas used by this mutation (none required for direct persistence).
-   */
-  public readonly useSchemas: Array<string> = [];
-
-  /**
-   * Resolver execution logic.
+   * resolve
    *
-   * @param _ Unused parent object.
-   * @param args Mutation arguments (period and strategy).
-   * @param contextValue GraphQL execution context.
-   * @returns A promise resolving to the creation status.
+   * HOW IT WORKS:
+   * 1. Verifies that 'userId' exists in context (extra guard).
+   * 2. Delegates to vaultImplementation.createVault().
    */
   public async resolve(_: unknown, args: { period: number; strategy: VaultStrategyType }, contextValue: IResolverContext | undefined) {
-    // Extract the application context and current user from the GraphQL wrapper.
-    const context = contextValue!.context;
+    const context = contextValue!.context; // WHY: Access to global DI system.
     const userId = context.currentUser?.id;
 
-    // 1. Ensure the user is authenticated.
+    // WHY: Although '@requiresAuth' is on the schema, we verify 'userId' here for absolute type safety.
     if (!userId) {
       return {
         success: false,
       };
     }
 
-    // 2. Instantiate the Vault domain implementation.
     const vaultImplementation = new VaultImplementation(ImplementationMode.GraphQL, context);
 
-    // 3. Delegate the operation to the domain implementation for direct persistence.
-    // This merges timestamp calculation and database creation in a single transaction.
+    // HOW: Merges metadata generation and DB persistence in a single unit of work.
     const vault = await vaultImplementation.createVault(userId, args.period, args.strategy);
 
-    // 4. Return the creation status.
     return {
       success: !!vault,
     };

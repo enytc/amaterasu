@@ -1,28 +1,19 @@
-/**
- * Didit Canonicalizer Helper
- *
- * HOW IT WORKS:
- * 1. `shortenFloats`: Recursively converts whole number floats (e.g., 1.0) into integers (1)
- *    to match Didit's signature calculation logic.
- * 2. `sortKeys`: Recursively sorts object keys alphabetically to ensure consistent JSON stringification.
- * 3. `canonicalizeDiditBody`: Orchestrates both processes to produce a deterministic JSON string.
- *
- * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Signature Consistency:** Didit's V2 signature is calculated on a specific JSON format
- *    that handles numbers and key order strictly.
- * 2. **Unicode Safety:** `JSON.stringify` naturally handles unescaped Unicode (e.g., "José"),
- *    which is required for this provider.
- */
+// Module imports: None required.
 
 /**
- * Process floats to match Didit server-side behavior.
- * Converts float values that are whole numbers to integers.
+ * shortenFloats
  *
- * @param data The data object or array.
- * @returns The transformed data.
+ * Recursively sanitizes numeric values to match the Didit signature standard.
+ *
+ * HOW IT WORKS:
+ * 1. Deep-traverses objects and arrays.
+ * 2. Identifies 'whole number' floats (e.g., 10.0) and truncates them to integers (10).
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * Didit's V2 signature calculation processes numbers as integers if they have no decimal part.
+ * This helper ensures our local payload exactly matches the server-side expectation.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function shortenFloats(data: any): any {
+export function shortenFloats(data: unknown): unknown {
   if (Array.isArray(data)) {
     return data.map(shortenFloats);
   } else if (data !== null && typeof data === 'object') {
@@ -34,20 +25,25 @@ export function shortenFloats(data: any): any {
 }
 
 /**
- * Sorts object keys recursively.
+ * sortKeys
  *
- * @param obj The object to sort.
- * @returns The sorted object.
+ * Alphabetically normalizes object keys for deterministic serialization.
+ *
+ * HOW IT WORKS:
+ * Recursively sorts keys of all objects in the tree.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * JSON stringification is non-deterministic regarding key order. To generate a
+ * valid signature, the raw string must be identical on both client and server.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function sortKeys(obj: any): any {
+export function sortKeys(obj: unknown): unknown {
   if (Array.isArray(obj)) {
     return obj.map(sortKeys);
   } else if (obj !== null && typeof obj === 'object') {
-    return Object.keys(obj)
+    return Object.keys(obj as Record<string, unknown>)
       .sort()
-      .reduce((result: Record<string, any>, key) => {
-        result[key] = sortKeys(obj[key]);
+      .reduce((result: Record<string, unknown>, key) => {
+        result[key] = sortKeys((obj as Record<string, unknown>)[key]);
         return result;
       }, {});
   }
@@ -55,13 +51,19 @@ export function sortKeys(obj: any): any {
 }
 
 /**
- * Produces a canonical JSON string for Didit V2 signature verification.
+ * canonicalizeDiditBody
  *
- * @param body The JSON body object.
- * @returns The canonicalized JSON string.
+ * Orchestration helper to produce a "Didit-safe" JSON payload.
+ *
+ * HOW IT WORKS:
+ * 1. Shortens floats.
+ * 2. Sorts keys.
+ * 3. Stringifies the result.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * Provides a single, battle-tested entry point for ID-provider payload normalization.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function canonicalizeDiditBody(body: any): string {
+export function canonicalizeDiditBody(body: unknown): string {
   const processedData = shortenFloats(body);
   const sortedData = sortKeys(processedData);
   return JSON.stringify(sortedData);

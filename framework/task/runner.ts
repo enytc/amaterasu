@@ -12,10 +12,18 @@ import { createDependencies } from '@shared/dependencies'; // Factory to load sh
 import path from 'path'; // Node.js path module.
 
 /**
- * TaskRunner Class
+ * TaskRunner
  *
- * Manages the execution and lifecycle of one-off tasks.
- * Designed for jobs that run once and terminate (e.g., migrations, data cleanup).
+ * Orchestrator for "One-and-Done" administrative and migration tasks.
+ *
+ * HOW IT WORKS:
+ * 1. Dynamically loads a task implementation based on the service name.
+ * 2. Initializes required system dependencies (DB, Kafka).
+ * 3. Executes the task handler and ensures clean resource disposal (SIGINT/SIGTERM).
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Isolation:** Provides a clean sandbox for one-off operations without the overhead of a full API server.
+ * 2. **Automation:** Standardizes the bootstrap process for CLI-driven maintenance tasks.
  */
 class TaskRunner {
   private readonly context: Context; // Application context (logger, db, etc.).

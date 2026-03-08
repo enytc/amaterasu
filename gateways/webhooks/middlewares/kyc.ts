@@ -1,13 +1,13 @@
 // Application imports
-import { Context } from '@framework/interfaces/context'; // Application context.
-import { canonicalizeDiditBody } from '@shared/helpers/didit-canonicalizer'; // Didit canonicalization helper.
-import { diditConfig } from '@shared/providers/didit/configuration'; // Local Didit configuration.
+import { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { canonicalizeDiditBody } from '@shared/helpers/didit-canonicalizer'; // WHY: Ensures deterministic JSON strings for V2 signatures.
+import { diditConfig } from '@shared/providers/didit/configuration'; // External KYC provider credentials.
 
 // Module imports
-import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
-import { createHmac, timingSafeEqual } from 'crypto'; // Node.js crypto for HMAC and constant-time comparison.
-import { Context as RequestContext } from 'hono'; // Hono request context.
-import { HTTPException } from 'hono/http-exception'; // Hono HTTP exceptions.
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Prevents PII leaks in security logs.
+import { createHmac, timingSafeEqual } from 'crypto'; // Node.js native crypto for secure signature verification.
+import { Context as RequestContext } from 'hono'; // HTTP framework context.
+import { HTTPException } from 'hono/http-exception'; // Standardized HTTP error handling.
 
 /**
  * KYCMiddleware
@@ -33,15 +33,17 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
   const signatureSimple = requestContext.req.header('X-Signature-Simple');
   const timestamp = requestContext.req.header('X-Timestamp');
 
-  // 1. Configuration Check: Ensure the secret is available.
+  // 1. Configuration Check.
   const secret = diditConfig.webhookSecret;
   if (!secret) {
+    // WHY: Immediate fatal log if secrets are missing to alert SRE/DevOps.
     context.logger.fatal('DIDIT_WEBHOOK_SECRET is not configured. Webhook processing is disabled for security.');
     throw new HTTPException(500, { message: 'Internal Server Error: Security configuration missing' });
   }
 
-  // 2. Header Validation: Ensure required security headers are present.
+  // 2. Header Validation.
   if (!timestamp || (!signatureV2 && !signatureSimple)) {
+    // WHY: Rejects unauthenticated traffic early to save resources.
     context.logger.warn({ hasSignatureV2: !!signatureV2, hasSignatureSimple: !!signatureSimple, hasTimestamp: !!timestamp }, 'Webhook rejected: Missing security headers');
     throw new HTTPException(401, { message: 'Unauthorized: Missing security headers' });
   }
@@ -53,10 +55,11 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
     throw new HTTPException(400, { message: 'Bad Request: Empty body' });
   }
 
-  // 4. Freshness Check: Mitigate replay attacks by enforcing a 300s window.
+  // 4. Freshness Check.
   const webhookTimestampHeader = parseInt(timestamp, 10);
   const currentTimestamp = Math.floor(Date.now() / 1000);
 
+  // WHY: Mitigates replay attacks by enforcing a strict 300s temporal window.
   if (isNaN(webhookTimestampHeader) || Math.abs(currentTimestamp - webhookTimestampHeader) > 300) {
     context.logger.warn({ webhookTimestampHeader, currentTimestamp }, 'Webhook rejected: Timestamp expired or invalid');
     throw new HTTPException(401, { message: 'Unauthorized: Timestamp expired' });
@@ -67,6 +70,7 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
   try {
     jsonBody = JSON.parse(rawBody);
   } catch (error) {
+    // WHY: Ensures the payload is valid JSON before attempting cryptographic hashing.
     context.logger.error({ error }, 'Webhook rejected: Malformed JSON');
     throw new HTTPException(400, { message: 'Bad Request: Invalid JSON' });
   }
@@ -75,7 +79,7 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
 
   // 6. Signature Verification V2 (Recommended).
   if (signatureV2) {
-    // Canonicalize body: sort keys recursively and shorten whole floats.
+    // HOW: Canonicalize body: sort keys recursively and shorten whole floats to match Didit implementation.
     const canonicalJson = canonicalizeDiditBody(jsonBody);
     const expectedSignature = createHmac('sha256', secret).update(canonicalJson, 'utf8').digest('hex');
 
@@ -87,12 +91,8 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
 
   // 7. Fallback: Signature Verification Simple.
   if (!verified && signatureSimple) {
-    const canonicalString = [
-      timestamp, // Using header timestamp as per ref
-      jsonBody.session_id || '',
-      jsonBody.status || '',
-      jsonBody.webhook_type || '',
-    ].join(':');
+    // HOW: Concatenates core fields with colons to maintain legacy support.
+    const canonicalString = [timestamp, jsonBody.session_id || '', jsonBody.status || '', jsonBody.webhook_type || ''].join(':');
 
     const expectedSignature = createHmac('sha256', secret).update(canonicalString, 'utf8').digest('hex');
 

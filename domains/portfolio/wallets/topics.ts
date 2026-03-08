@@ -1,45 +1,56 @@
 /**
- * Defines the Kafka topics for the Wallets domain.
- * These topics are used for asynchronous wallet operations.
+ * Wallet Topics
+ *
+ * Defines the Kafka orchestration pipeline for the asynchronous multi-chain wallet creation workflow.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Saga Pattern:** Each topic represents a discrete step in the wallet lifecycle, allowing for granular retries and cross-chain consistency.
  */
 
 /**
- * Entrypoint topic for wallet creation requests.
- * Messages sent here trigger the wallet creation workflow.
+ * walletEntrypointTopic
+ * WHY: Initial entrypoint for user-triggered wallet creation.
  */
 export const walletEntrypointTopic = 'portfolio-wallets-entrypoint';
 
 /**
- * Topic for creating a local account wallet record.
+ * walletsCreateAccountWalletTopic
+ * WHY: Triggers the persistence of the base user account wallet record.
  */
 export const walletsCreateAccountWalletTopic = 'portfolio-wallets-create-account-wallet';
 
 /**
- * Topic for creating an account wallet on the blockchain (KMS provider).
+ * walletsCreateAccountBlockchainWalletTopic
+ * WHY: Dispatches to the KMS worker for hardware-backed address generation.
  */
 export const walletsCreateAccountBlockchainWalletTopic = 'portfolio-wallets-create-account-blockchain-wallet';
 
 /**
- * Topic for updating account wallet metadata.
+ * walletsUpdateAccountWalletTopic
+ * WHY: Finalizes the user wallet record with the generated blockchain metadata.
  */
 export const walletsUpdateAccountWalletTopic = 'portfolio-wallets-update-account-wallet';
 
 /**
- * Topic for creating a local vault wallet record.
+ * walletsCreateVaultWalletTopic
+ * WHY: Triggers the persistence of a locked investment vault wallet.
  */
 export const walletsCreateVaultWalletTopic = 'portfolio-wallets-create-vault-wallet';
 
 /**
- * Topic for creating a vault wallet on the blockchain (KMS provider).
+ * walletsCreateVaultBlockchainWalletTopic
+ * WHY: Dispatches to the KMS worker for vault-specific address generation.
  */
 export const walletsCreateVaultBlockchainWalletTopic = 'portfolio-wallets-create-vault-blockchain-wallet';
 
 /**
- * Topic for updating vault wallet metadata.
+ * walletsUpdateVaultWalletTopic
+ * WHY: Finalizes the vault wallet record with blockchain proof.
  */
 export const walletsUpdateVaultWalletTopic = 'portfolio-wallets-update-vault-wallet';
 
 /**
- * Topic for publishing the final vault creation event.
+ * publishCreationEventTopic
+ * WHY: System-wide notification event signifying the wallet stack is ready for use.
  */
 export const publishCreationEventTopic = 'portfolio-wallets-publish-creation-event';

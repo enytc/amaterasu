@@ -1,15 +1,22 @@
 // Application imports
-import { ITask } from '@framework/interfaces/task'; // Contract for one-off background tasks.
-import { Context } from '@framework/interfaces/context'; // Application context containing dependency injection.
-import { createGrpcClient } from '@framework/helpers/create-grpc-client'; // Helper for internal gRPC communication.
-import { walletsRpcTarget, walletsServiceName } from '@domains/portfolio/wallets/services'; // Metadata for the wallets service.
+import { walletsRpcTarget, walletsServiceName } from '@domains/portfolio/wallets/services'; // WHY: gRPC discovery metadata for the wallet service.
+import { createGrpcClient } from '@framework/helpers/create-grpc-client'; // WHY: Framework helper to instantiate promisified gRPC channels.
+import { Context } from '@framework/interfaces/context'; // WHY: Global dependency container for logging and gRPC clients.
+import { ITask } from '@framework/interfaces/task'; // WHY: Contract for long-running system initialization tasks.
 
 /**
- * WalletGroupCreationTask Class
+ * WalletGroupCreationTask
  *
- * This task is responsible for initializing the system with default wallet groups.
- * It ensures that both 'ACCOUNT' and 'VAULT' wallet groups are created in the provider
- * and the local database.
+ * System-initialization task responsible for bootstrapping the required wallet infrastructure.
+ *
+ * HOW IT WORKS:
+ * 1. Instantiates a gRPC client for the internal 'WalletService'.
+ * 2. Sequentially triggers the creation of 'ACCOUNT' and 'VAULT' groups.
+ * 3. Delegates the heavy lifting (Magic/KMS coordination) to the service layer.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Centralized Governance:** By using a task to initialize groups, we ensure that the system foundation is ready before users attempt to Register/Login.
+ * **Fail-Safe Processing:** Individual try/catch blocks for each group allow the task to partially succeed if one group already exists.
  */
 export default class WalletGroupCreationTask implements ITask {
   /**
@@ -29,42 +36,40 @@ export default class WalletGroupCreationTask implements ITask {
   public readonly useSchemas: Array<string> = [];
 
   /**
-   * Task execution logic.
-   * Connects to the WalletService and triggers the creation of the default wallet groups.
+   * handler
    *
-   * @param context The application context enriched with logger.
+   * HOW IT WORKS:
+   * Orchestrates the gRPC calls to verify and create the foundational wallet groups.
    */
   public async handler(context: Context): Promise<void> {
     context.logger.info('Starting wallet group creation task...');
 
-    // 1. Create a gRPC client for the WalletService.
-    // We use the internal service target defined in the domain metadata.
+    // 1. gRPC Client Creation.
     const client = await createGrpcClient({
       protoPath: 'domains.portfolio.wallets.protos.wallet',
       target: walletsRpcTarget,
       serviceName: walletsServiceName,
     });
 
-    // 2. Create the 'ACCOUNT' wallet group.
-    // In the proto definition, WalletGroupType.ACCOUNT maps to numeric 0.
-    context.logger.info('Creating "ACCOUNT" wallet group...');
+    // 2. Bootstrap ACCOUNT tier.
+    context.logger.info('Bootstrapping "ACCOUNT" tier...');
     try {
-      const accountResult = await client.CreateWalletGroup({ type: 0 });
-      context.logger.info({ id: accountResult.id }, 'ACCOUNT wallet group processed');
+      const accountResult = await client.CreateWalletGroup({ type: 0 }); // HOW: 0 = ACCOUNT in proto.
+      context.logger.info({ id: accountResult.id }, 'ACCOUNT tier ready');
     } catch (error) {
-      context.logger.warn({ error }, 'Failed to process ACCOUNT wallet group (it might already exist)');
+      // WHY: Warn instead of throw to allow the task to proceed if the group is already registered.
+      context.logger.warn({ error }, 'Failed to bootstrap ACCOUNT tier (likely exists)');
     }
 
-    // 3. Create the 'VAULT' wallet group.
-    // In the proto definition, WalletGroupType.VAULT maps to numeric 1.
-    context.logger.info('Creating "VAULT" wallet group...');
+    // 3. Bootstrap VAULT tier.
+    context.logger.info('Bootstrapping "VAULT" tier...');
     try {
-      const vaultResult = await client.CreateWalletGroup({ type: 1 });
-      context.logger.info({ id: vaultResult.id }, 'VAULT wallet group processed');
+      const vaultResult = await client.CreateWalletGroup({ type: 1 }); // HOW: 1 = VAULT in proto.
+      context.logger.info({ id: vaultResult.id }, 'VAULT tier ready');
     } catch (error) {
-      context.logger.warn({ error }, 'Failed to process VAULT wallet group (it might already exist)');
+      context.logger.warn({ error }, 'Failed to bootstrap VAULT tier (likely exists)');
     }
 
-    context.logger.info('Wallet group creation task finished');
+    context.logger.info('Wallet group infrastructure readiness check finished');
   }
 }

@@ -6,19 +6,20 @@ import { Context } from '@framework/interfaces/context'; // Application context.
 import { PrismaClient } from '@prisma/client'; // Prisma client for database interactions.
 
 /**
- * DeadLettersProcessorConsumer Class
+ * DeadLettersProcessorConsumer
  *
- * This consumer implements an agnostic, dynamic retry mechanism with exponential backoff.
+ * A specialized consumer responsible for orchestrating the "Self-Healing" message retry cycle.
  *
- * WORKFLOW:
- * 1. Receives a message from the Dead Letter Topic.
- * 2. Checks the 'retries' count in metadata.
- * 3. If retries < limit (5):
- *    - Calculates backoff delay: 2^retries * 1000ms.
- *    - Waits for the delay (non-blocking).
- *    - Re-publishes the message to its original topic using its original schema.
- * 4. If retries >= limit:
- *    - Persists the final failure details into the DeadLetters database table for manual intervention.
+ * HOW IT WORKS:
+ * 1. Intercepts failures routed to the Dead Letter Queue (DLQ).
+ * 2. Implements an agnostic retry loop with exponential backoff (2^retry * 1s).
+ * 3. Re-pumps the message into the original topic after the wait period.
+ * 4. Persists terminal failures (5 retries) to SQL for human audit/replay.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Reliability:** Ensures that transient failures (DB locks, network blips) don't result in data loss.
+ * 2. **Cluster Health:** Exponential backoff prevents "Retry Storms" that could overwhelm a recovering dependency.
+ * 3. **Observability:** Provides a searchable SQL audit trail for unrecoverable errors.
  */
 export default class DeadLettersProcessorConsumer implements IConsumer {
   /**

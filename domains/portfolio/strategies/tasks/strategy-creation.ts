@@ -1,15 +1,23 @@
 // Application imports
-import { ITask } from '@framework/interfaces/task'; // Contract for one-off background tasks.
 import { Context } from '@framework/interfaces/context'; // Application context containing dependency injection.
+import { ITask } from '@framework/interfaces/task'; // Contract for one-off background tasks.
 
 // Module imports
 import { StrategyType } from '@prisma/client'; // Enum representing the strategy risk/stability profiles.
 
 /**
- * StrategyCreationTask Class
+ * StrategyCreationTask
  *
- * This task is responsible for initializing the system with default investment strategies.
- * It populates the database with predefined profiles for stability and wealth growth.
+ * Seed-style background task responsible for initializing the platform's default investment profiles.
+ *
+ * HOW IT WORKS:
+ * 1. Checks for the existence of 'STABILITY' and 'WEALTH' tiers.
+ * 2. If missing, populates the 'strategies' table with predefined configurations from system-level business rules.
+ * 3. Uses a database transaction to ensure either all or no strategies are created.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Consistency:** Hardcoding the base strategies in a task ensures that every environment (Dev, Staging, Prod) has identical performance profiles.
+ * **Idempotency:** The check-before-create pattern allows this task to run on every system startup without corrupting data.
  */
 export default class StrategyCreationTask implements ITask {
   /**
@@ -28,33 +36,30 @@ export default class StrategyCreationTask implements ITask {
   public readonly useSchemas: Array<string> = [];
 
   /**
-   * Task execution logic.
-   * Creates the initial set of investment strategies in the database.
+   * handler
    *
-   * @param context The application context enriched with database and logger.
+   * HOW IT WORKS:
+   * 1. Extracts the Prisma client.
+   * 2. Wraps the seeding logic in a $transaction block.
+   * 3. Maps global business config (from context.config) to database records.
    */
   public async handler(context: Context): Promise<void> {
-    // Log the start of the task for traceability.
     context.logger.info('Starting strategy creation task...');
 
-    // Retrieve the Prisma client from the context.
-    // We assume the TaskRunner has successfully connected to the database.
     const client = context.database?.getClient();
 
     if (!client) {
-      // If the client is missing, we cannot proceed.
-      // This is a safety check against configuration errors.
+      // WHY: Fatal error as the task cannot fulfill its purpose without persistence access.
       context.logger.error('Prisma client not found in context. Aborting task.');
       throw new Error('Database client not initialized');
     }
 
-    // Execute the creation logic inside a database transaction to ensure atomicity.
-    // This prevents a scenario where one strategy is created but the other fails.
+    // 1. Atomic seeding.
+    // WHY: Use $transaction to prevent partial state where only one risk profile is available.
     await client.$transaction(async (tx) => {
-      // --- First Strategy: Stability ---
+      // --- Tier 1: Stability ---
       context.logger.info('Checking for "Stability" strategy...');
 
-      // Check if a strategy with the same type already exists to avoid duplicates.
       const stabilityExists = await tx.strategies.findFirst({
         where: { type: StrategyType.STABILITY },
       });
@@ -62,13 +67,12 @@ export default class StrategyCreationTask implements ITask {
       if (!stabilityExists) {
         context.logger.info('Creating "Stability" strategy...');
 
-        // Persist the stability-focused strategy.
-        // This profile prioritizes preservation of capital using a high USDC allocation.
+        // HOW: Persists a low-risk profile focusing on capital preservation.
         await tx.strategies.create({
           data: {
             name: 'I want stability',
             type: StrategyType.STABILITY,
-            // Use the allocation defined in the global configuration.
+            // WHY: Sourcing allocations from central config ensures business logic can be updated without redeploying the task.
             allocation: context.config.business.strategy.stability,
           },
         });
@@ -78,10 +82,9 @@ export default class StrategyCreationTask implements ITask {
         context.logger.info('Stability strategy already exists, skipping creation.');
       }
 
-      // --- Second Strategy: Wealth ---
+      // --- Tier 2: Wealth ---
       context.logger.info('Checking for "Wealth" strategy...');
 
-      // Check if a strategy with the same type already exists.
       const wealthExists = await tx.strategies.findFirst({
         where: { type: StrategyType.WEALTH },
       });
@@ -89,13 +92,11 @@ export default class StrategyCreationTask implements ITask {
       if (!wealthExists) {
         context.logger.info('Creating "Wealth" strategy...');
 
-        // Persist the wealth-focused strategy.
-        // This profile aims for higher growth by increasing exposure to BTC and ETH.
+        // HOW: Persists a high-growth profile with increased volatile asset exposure.
         await tx.strategies.create({
           data: {
             name: 'I want to be rich',
             type: StrategyType.WEALTH,
-            // Use the allocation defined in the global configuration.
             allocation: context.config.business.strategy.wealth,
           },
         });
@@ -106,7 +107,6 @@ export default class StrategyCreationTask implements ITask {
       }
     });
 
-    // Log final completion status.
     context.logger.info('Strategy creation task finished');
   }
 }

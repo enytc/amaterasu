@@ -1,7 +1,7 @@
 // Application imports
-import type { Context } from '@framework/interfaces/context';
-import { Implementation, ImplementationMode } from '@framework/interfaces/implementation';
-import { PrismaClient, TransactionCurrency, TransactionPaymentMethod, TransactionStatus, TransactionType } from '@prisma/client';
+import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation patterns.
+import { PrismaClient, TransactionCurrency, TransactionPaymentMethod, TransactionStatus, TransactionType } from '@prisma/client'; // WHY: Database types for strict financial tracking.
 
 //
 //
@@ -9,16 +9,24 @@ import { PrismaClient, TransactionCurrency, TransactionPaymentMethod, Transactio
 //
 //
 
+/**
+ * GetTransactionsRequest
+ * WHY: Defines the pagination boundaries for history retrieval to prevent memory exhaustion.
+ */
 export type GetTransactionsRequest = {
-  limit: number;
-  offset: number;
+  limit: number; // WHY: Caps the result set size.
+  offset: number; // WHY: Enables windowed navigation through the ledger.
 };
 
+/**
+ * TransactionResponse
+ * WHY: Canonical representation of a financial movement for UI consumption.
+ */
 export type TransactionResponse = {
   id: string;
   userId: string;
-  amount: string;
-  netAmount: string;
+  amount: string; // WHY: Strings are used for numerical fields to maintain decimal precision across JSON.
+  netAmount: string; // WHY: Final amount after fees.
   exchangeRateQuote: string;
   exchangeRateQuoteCurrency: TransactionCurrency;
   exchangeRateAmount: string;
@@ -35,45 +43,51 @@ export type TransactionResponse = {
 /**
  * TransactionImplementation
  *
- * This class handles the business logic for the transaction domain.
+ * Handles the retrieval and grouping of historical financial movements.
+ *
+ * HOW IT WORKS:
+ * Extends the 'Implementation' base to provide a read-only gateway to the transactions ledger.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Auditability:** Centralizing history retrieval ensures that reporting constraints (sorting, filtering) are applied uniformly.
  */
 export class TransactionImplementation extends Implementation<Context> {
   private prisma: PrismaClient;
 
   /**
-   * Constructor
-   *
-   * @param mode The implementation mode
-   * @param context The context
+   * constructor
+   * HOW: Injects the Context and extracts the Prisma client for database access.
    */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
-    // Get the database client from the context
     this.prisma = this.context.database!.getClient();
   }
 
   /**
-   * Get transactions
+   * getTransactions
    *
-   * This method returns a list of transactions for the current user.
+   * Lists historical financial movements for the authenticated user.
    *
-   * @param params The pagination parameters
-   * @returns The list of transactions
+   * HOW IT WORKS:
+   * 1. Extracts 'userId' from the security context.
+   * 2. Queries the 'transactions' table with strict ownership scoping.
+   * 3. Applies pagination (limit/offset) and sorts by 'createdAt' descending for a "newest first" UX.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Security Scoping:** Filtering by 'userId' at the database level is a critical defense against IDOR (Insecure Direct Object Reference).
+   * **Performance:** Pagination prevents the system from attempting to load thousands of records into memory at once.
    */
   async getTransactions(params: GetTransactionsRequest): Promise<TransactionResponse[]> {
-    // Log the request parameters
     this.context.logger.debug(params, 'Getting transactions');
 
-    // Get the current user ID
     const userId = this.context.currentUser?.id;
 
-    // If there is no user ID, return an empty array
     if (!userId) {
+      // WHY: Returns an empty list for unauthenticated requests to maintain safety.
       return [];
     }
 
-    // Find the transactions for the current user
     const transactions = await this.prisma.transactions.findMany({
       where: {
         userId,
@@ -81,11 +95,10 @@ export class TransactionImplementation extends Implementation<Context> {
       take: params.limit,
       skip: params.offset,
       orderBy: {
-        createdAt: 'desc',
+        createdAt: 'desc', // HOW: Ensures the most recent transactions are shown first.
       },
     });
 
-    // Return the transactions
     return transactions.map((transaction) => ({
       ...transaction,
     }));

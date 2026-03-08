@@ -3,17 +3,20 @@ import { Context } from '@framework/interfaces/context'; // Application dependen
 import { ICronJob } from '@framework/interfaces/cronjob'; // Interface for cron jobs.
 
 /**
- * ArchiveConsumerEventsCronJob Class
+ * ArchiveConsumerEventsCronJob
  *
- * This job is responsible for migrating event idempotency data from the hot
- * memory database (Redis/Audit) to the cold persistent store (SQL/AuditTrails).
+ * A background maintenance job for cold-storage archival of idempotency trails.
  *
- * SCALABILITY STRATEGY:
- * 1. Uses 'SCAN' instead of 'KEYS *' to avoid blocking Redis in hyper-scale environments.
- * 2. Uses 'CronJobCheckpoint' to store the SCAN cursor, allowing the job to resume
- *    exactly where it left off after a crash or at the next schedule tick.
- * 3. Implements 1-by-1 processing with atomic updates to ensure data consistency
- *    between Redis and SQL.
+ * HOW IT WORKS:
+ * 1. Performs a low-impact 'SCAN' of the Audit Redis database.
+ * 2. Resumes from the last known 'cursor' using a persistent checkpoint.
+ * 3. Migrates processed hashsets to the SQL 'AuditTrails' table.
+ * 4. Marks Redis records as archived and sets a graceful TTL of 24h.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Cluster Stability:** Using SCAN instead of KEYS prevents Redis from blocking during high-volume operations.
+ * 2. **Fault Tolerance:** Checkpoints ensure zero duplication or data gaps even if the job container is restarted.
+ * 3. **Cost Optimization:** Moves high-volume data from expensive RAM (Redis) to cheap persistent storage (SQL).
  */
 export default class ArchiveConsumerEventsCronJob implements ICronJob {
   /**

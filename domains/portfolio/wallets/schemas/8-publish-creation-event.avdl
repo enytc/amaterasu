@@ -1,6 +1,10 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol PublishCreationEvent {
+  /**
+   * PublishCreationEventParams
+   * WHY: Final completion signal for the entire wallet/vault creation workflow.
+   */
   record PublishCreationEventParams {
-    string vaultWalletId;
+    string vaultWalletId; // WHY: ID of the newly activated vault.
   }
 }

@@ -4,13 +4,19 @@ import { IQueryResolver, IResolverParams } from '@framework/interfaces/graphql';
 import { ImplementationMode } from '@framework/interfaces/implementation'; // Execution mode.
 
 /**
- * GetPortfolioBalanceQueryResolver Class
+ * GetPortfolioBalanceQueryResolver
  *
- * Exposes the portfolio balance metrics to the GraphQL API.
+ * Exposes critical portfolio balance metrics (current balance, monthly performance).
+ *
+ * HOW IT WORKS:
+ * Injects context into 'DataImplementation' and triggers the balance retrieval.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Modularity:** Using the same 'DataImplementation' for multiple queries ensures consistent context for related data lookups.
  */
 export default class GetPortfolioBalanceQueryResolver implements IQueryResolver {
-  public readonly name = 'getPortfolioBalance';
-  public readonly useSchemas = [];
+  public readonly name = 'getPortfolioBalance'; // HOW: Matches the schema field.
+  public readonly useSchemas = []; // WHY: Synchronous read operation.
 
   resolve: IResolverParams = (_, __, contextValue) => {
     const context = contextValue!.context;

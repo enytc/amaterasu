@@ -1,7 +1,6 @@
 /**
- * KMSType Enum
- *
- * Defines the available scopes for KMS operations.
+ * KMSType
+ * WHY: Categorizes cryptographic secrets into distinct logical domains (Accounts vs Vaults) to enforce access control boundaries.
  */
 export enum KMSType {
   ACCOUNT = 'accounts',
@@ -9,39 +8,37 @@ export enum KMSType {
 }
 
 /**
- * KMSSecretData Interface
- *
- * Defines the strict structure of the data stored in the KMS for a given wallet.
+ * KMSSecretData
+ * WHY: Strict DTO structure to ensure cryptographic metadata (keys, contexts) is consistently handled across all providers.
  */
 export interface KMSSecretData {
-  encryptionContext?: string;
-  accessKey?: string;
-  recoveryKey?: string;
+  encryptionContext?: string; // Optional context for envelope encryption (Aad).
+  accessKey?: string; // The primary encrypted/protected key.
+  recoveryKey?: string; // Secondary key for disaster recovery scenarios.
 }
 
 /**
- * IKMSProvider Interface
+ * IKMSProvider
  *
- * Defines the common contract for Key Management System operations across different infrastructure providers.
- * This allows the business logic to remain agnostic of the underlying KMS (e.g., Vault, AWS KMS, etc.).
+ * Abstract contract for the Key Management System (KMS) integration.
+ *
+ * HOW IT WORKS:
+ * Provides a unified interface for storing and retrieving sensitive binary data or keys.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Infrastructure Independence:** Allows the application to switch between Doppler, AWS KMS, or HashiCorp Vault without changing core business logic.
+ * 2. **Security Portability:** Simplifies local development by allowing a 'Mock' provider while maintaining production security on real hardware.
  */
 export interface IKMSProvider {
   /**
-   * Stores a sensitive secret in the KMS.
-   *
-   * @param type The scope of the secret (accounts or vaults).
-   * @param path The unique identifier/path for the secret.
-   * @param data The strictly typed secret data to be stored.
-   * @returns A promise resolving when the operation is complete.
+   * storeSecret
+   * HOW: Atomically persists a secret payload to the configured KMS path.
    */
   storeSecret(type: KMSType, path: string, data: KMSSecretData): Promise<void>;
 
   /**
-   * Retrieves a secret from the KMS.
-   *
-   * @param type The scope of the secret (accounts or vaults).
-   * @param path The unique identifier/path for the secret.
-   * @returns A promise resolving to the strictly typed secret data.
+   * getSecret
+   * HOW: Retrieves and decodes a secret payload from the KMS.
    */
   getSecret(type: KMSType, path: string): Promise<KMSSecretData>;
 }

@@ -1,9 +1,13 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol UpdateVaultWallet {
+  /**
+   * UpdateVaultWalletParams
+   * WHY: Payload to finalize the vault record with verified blockchain metadata.
+   */
   record UpdateVaultWalletParams {
-    string id;
-    string providerId;
-    string address;
-    string network;
+    string id;         // WHY: Primary key of the local vault record.
+    string providerId; // WHY: External ID returned by the provider (Magic).
+    string address;    // WHY: Public key/address of the new vault.
+    string network;    // WHY: Verification network (MAINNET/TESTNET).
   }
 }

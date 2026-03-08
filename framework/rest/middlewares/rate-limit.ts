@@ -1,45 +1,49 @@
 // Module imports
-import { RedisClientType } from 'redis'; // Redis client type for distributed storage.
-import { Context as RequestContext } from 'hono'; // Hono context.
-import { HTTPException } from 'hono/http-exception'; // Hono error handling.
+import { Context as RequestContext } from 'hono'; // Hono-specific context for managing HTTP lifecycle.
+import { HTTPException } from 'hono/http-exception'; // Standard Hono exception for structured API errors (e.g., 429 Too Many Requests).
+import pino from 'pino'; // Structured logging library used across the Amaterasu ecosystem.
+import { RedisClientType } from 'redis'; // High-performance Redis client for distributed state management.
 
 /**
- * Interface defining the contract for rate limit storage backends.
- * Allows swapping between Memory (dev/fallback) and Redis (prod).
+ * RateLimitStore
+ *
+ * Interface defining the contract for rate limit persistence.
+ * Allows decoupling the limiter logic from the underlying storage (Memory vs Redis).
  */
 interface RateLimitStore {
   /**
-   * Retrieves the current usage for a key.
+   * Retrieves current usage.
+   * WHY: Used for header calculation and liveness checks.
    */
   get(key: string): Promise<{ count: number; reset: number } | null>;
 
   /**
-   * Increments the usage count for a key.
-   * Should implicitly handle initialization and TTL setting if the key is new.
+   * Atomic increment operation.
+   * HOW: Must ensure that the count and the expiration (window) are managed consistently.
    */
   increment(key: string, windowMs: number): Promise<{ count: number; reset: number }>;
 }
 
 /**
- * Distributed Rate Limiting Store using Redis.
+ * RedisRateLimitStore
+ *
+ * A distributed implementation of RateLimitStore using Redis.
  *
  * HOW IT WORKS:
- * Uses Redis keys to store request counts.
- * Uses atomic operations (INCR) to ensure accuracy in concurrent environments.
- * Sets a TTL on the first write to automatically expire the window.
+ * 1. Uses atomic INCR and TTL commands via a Redis transaction (multi).
+ * 2. If the key is new (TTL is -1), it explicitly sets the window expiration.
  *
- * WHY REDIS?
- * In a Kubernetes cluster with multiple replicas, local memory limiting is ineffective
- * because traffic is load-balanced. A user could hit Pod A 100 times and Pod B 100 times.
- * Redis provides a centralized counter for global enforcement.
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Scalability:** Essential for Kubernetes environments where multiple stateless pods share the same user traffic.
+ * 2. **Atomicity:** Using transactions prevents race conditions where a key is created but the TTL failed to set, leading to "infinite" limits.
  */
 class RedisRateLimitStore implements RateLimitStore {
   constructor(
-    private client: RedisClientType,
-    private prefix: string = 'rl:',
+    private readonly client: RedisClientType,
+    private readonly prefix: string = 'rl:',
   ) {}
 
-  async get(key: string): Promise<{ count: number; reset: number } | null> {
+  public async get(key: string): Promise<{ count: number; reset: number } | null> {
     const data = await this.client.get(`${this.prefix}${key}`);
     if (!data) return null;
 
@@ -52,21 +56,21 @@ class RedisRateLimitStore implements RateLimitStore {
     };
   }
 
-  async increment(key: string, windowMs: number): Promise<{ count: number; reset: number }> {
+  public async increment(key: string, windowMs: number): Promise<{ count: number; reset: number }> {
     const redisKey = `${this.prefix}${key}`;
 
-    // Atomic Multi-exec (Transaction) to ensure count increment and TTL set happen together.
+    // WHY: Multi-exec ensures that the update is atomic across the cluster.
     const multi = this.client.multi();
     multi.incr(redisKey);
     multi.ttl(redisKey);
 
     const results = await multi.exec();
-    // Use type assertions as multi.exec() returns generic types
+
+    // HOW: Handle type conversion from Redis ReplyUnion to numeric values.
     const count = results[0] as unknown as number;
     let ttl = results[1] as unknown as number;
 
-    // If TTL is -1 (persistence) or it's a new key (just created by INCR), set the expiration.
-    // Note: INCR on a non-existent key creates it with value 1 but NO TTL.
+    // HOW: Handle new keys (TTL -1) by assigning the window expiration.
     if (ttl === -1) {
       await this.client.expire(redisKey, Math.ceil(windowMs / 1000));
       ttl = Math.ceil(windowMs / 1000);
@@ -80,24 +84,24 @@ class RedisRateLimitStore implements RateLimitStore {
 }
 
 /**
- * In-Memory Rate Limit Store.
+ * MemoryRateLimitStore
  *
- * HOW IT WORKS:
- * Uses a simple JavaScript Map.
+ * Local memory implementation of RateLimitStore.
  *
- * USE CASE:
- * - Local development.
- * - Unit tests.
- * - Fallback if Redis configuration is missing.
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Simplicity:** Zero setup required for local development and unit tests.
+ * 2. **Performance:** Sub-millisecond performance due to zero network I/O.
+ *
+ * WARNING: Do NOT use in production cluster as state is not shared across Pods.
  */
 class MemoryRateLimitStore implements RateLimitStore {
-  private store = new Map<string, { count: number; reset: number }>();
+  private readonly store = new Map<string, { count: number; reset: number }>();
 
-  async get(key: string): Promise<{ count: number; reset: number } | null> {
+  public async get(key: string): Promise<{ count: number; reset: number } | null> {
     const record = this.store.get(key);
     if (!record) return null;
 
-    // Lazy expiration
+    // HOW: Lazy expiration on access.
     if (Date.now() > record.reset) {
       this.store.delete(key);
       return null;
@@ -105,11 +109,11 @@ class MemoryRateLimitStore implements RateLimitStore {
     return record;
   }
 
-  async increment(key: string, windowMs: number): Promise<{ count: number; reset: number }> {
+  public async increment(key: string, windowMs: number): Promise<{ count: number; reset: number }> {
     const now = Date.now();
     let record = this.store.get(key);
 
-    // Reset if expired or new
+    // HOW: Reset the counter if the window has passed or the key is new.
     if (!record || now > record.reset) {
       record = { count: 1, reset: now + windowMs };
     } else {
@@ -121,33 +125,44 @@ class MemoryRateLimitStore implements RateLimitStore {
   }
 }
 
+/**
+ * RateLimitOptions
+ */
 export interface RateLimitOptions {
-  windowMs: number; // Time window in milliseconds.
-  max: number; // Maximum requests per window.
-  client?: RedisClientType; // Optional Redis client.
-  keyGenerator?: (c: RequestContext) => string; // Custom logic to identify users (IP, Token).
+  windowMs: number; // Duration of the window in milliseconds (e.g., 15 minutes).
+  max: number; // Maximum request threshold.
+  client?: RedisClientType; // Configured Redis client for distributed enforcement.
+  logger?: pino.Logger; // Optional logger instance for infrastructure errors.
+  keyGenerator?: (c: RequestContext) => string; // Logic to derive unique user identifiers.
 }
 
 /**
- * Rate Limiter Middleware Factory for Hono.
+ * rateLimiter
  *
- * Returns a middleware function that enforces the limit using the configured store.
- * Adds standard RateLimit headers (X-RateLimit-Limit, Remaining, Reset) to responses.
+ * High-performance middleware factory for request throttling.
  *
- * @param options Configuration options.
+ * HOW IT WORKS:
+ * 1. Resolves the storage engine (Redis if client is provided, else Memory).
+ * 2. Generates a unique key (Forwarded-For IP by default).
+ * 3. Increments the counter and injects metadata headers (X-RateLimit-*).
+ * 4. Throws 429 structured error if threshold is breached.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Standards Compliance:** Uses standard headers to allow clients to self-regulate.
+ * 2. **Fail-Open Strategy:** If Redis is down, we log and allow the request to proceed (Availability > Throttling).
  */
 export const rateLimiter = (options: RateLimitOptions) => {
   const store = options.client ? new RedisRateLimitStore(options.client) : new MemoryRateLimitStore();
 
   return async (c: RequestContext, next: () => Promise<void>) => {
-    // Determine user identity (IP address by default)
+    // Identity resolution: prioritization of Trust-Proxied IP addresses.
     const key = options.keyGenerator ? options.keyGenerator(c) : c.req.header('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
 
     try {
       const { count, reset } = await store.increment(key, options.windowMs);
       const now = Date.now();
 
-      // Set standard RateLimit headers
+      // Injection of metadata headers for client-side observability.
       c.header('X-RateLimit-Limit', String(options.max));
       c.header('X-RateLimit-Remaining', String(Math.max(0, options.max - count)));
       c.header('X-RateLimit-Reset', String(Math.ceil(reset / 1000)));
@@ -157,12 +172,10 @@ export const rateLimiter = (options: RateLimitOptions) => {
         throw new HTTPException(429, { message: 'Too Many Requests' });
       }
     } catch (error) {
-      // Re-throw 429s as proper HTTP exceptions
       if (error instanceof HTTPException) throw error;
 
-      // Fail-open strategy: If Redis fails, log error but allow request.
-      // Better to allow traffic than to block everyone due to infra failure.
-      console.error('Rate limiter store error:', error);
+      // Fail-Open: ensuring high availability even during infrastructure degradation.
+      options.logger?.error({ error: (error as Error).message, key }, 'Rate limiter storage failure; failing open.');
     }
 
     await next();

@@ -9,9 +9,20 @@ scalar UUID
 scalar JSON
 scalar DateTime
 
+"""
+# Authorization Directives
+#
+# WHY: Declarative security allows us to enforce access control directly in the schema.
+# HOW: 'requiresAuth' checks for a valid JWS, while 'requiresRole' verifies specific user permissions.
+"""
 directive @requiresAuth on FIELD_DEFINITION
 directive @requiresRole(role: Role) on FIELD_DEFINITION
 
+"""
+# Core Enums
+#
+# WHY: Constants ensure data integrity and facilitate type-safe exhaustive checks in the frontend.
+"""
 enum Locale {
   EN
   PT
@@ -96,6 +107,12 @@ type HealthCheck {
 // Account Types
 //
 //
+"""
+"""
+# User Model
+#
+# WHY: Represents the unified identity across all domains.
+# HOW: Aggregates fields from the 'Users' Prisma model.
 """
 type User {
   id: UUID!

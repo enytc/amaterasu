@@ -1,91 +1,98 @@
 // Application imports
-import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
-import { Context } from '@framework/interfaces/context'; // Application context for dependency injection.
-import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Provider interface and types.
-import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local provider configuration.
+import { maskData } from '@framework/helpers/mask-data'; // Utility to strip PII from logs.
+import { Context } from '@framework/interfaces/context'; // Universal execution context for logging and dependency resolution.
+import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Abstract contract and DTOs.
+import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local provider environment settings.
 
 /**
- * BridgePaymentRailsProvider Class
+ * BridgePaymentRailsProvider
  *
- * Implements the IPaymentRailsProvider interface using the Bridge API.
- * Handles KYC link generation for individual users.
+ * Concrete implementation of the 'IPaymentRailsProvider' contract using the Bridge.xyz API.
+ *
+ * HOW IT WORKS:
+ * Communicates with Bridge via REST (HTTP/JSON) to manage user KYC onboarding links and Terms of Service (ToS) acceptance.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Encapsulation:** Completely hides Bridge-specific API details (URLs, Headers, Endorsements) from the domain consumers.
+ * 2. **Resilience:** Implements robust error mapping and technical failure logging for observability.
  */
 export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
-  /**
-   * Application context for configuration access.
-   */
-  private readonly context: Context;
+  private readonly context: Context; // Ref to the global context for tracing and logging.
 
   /**
-   * Initializes the Bridge provider.
-   *
-   * @param context The application context containing Bridge configuration.
+   * constructor
+   * WHY: Injects the context to enable structured logging of Bridge interactions.
    */
   constructor(context: Context) {
     this.context = context;
   }
 
   /**
-   * Requests KYC data from Bridge by creating a KYC link.
+   * requestKYCData
    *
-   * @param options Parameters for the KYC request (email, full_name, idempotency_key, redirect_uri).
-   * @returns The Bridge response mapped to the unified KYCDataResponse type.
+   * Initializes a KYC onboarding flow for an individual user.
+   *
+   * HOW IT WORKS:
+   * 1. Fetches lazy-loaded credentials from 'bridgeConfig'.
+   * 2. Issues a POST request to '/kyc_links' with user metadata and idempotency guards.
+   * 3. Maps the response to the standardized 'KYCDataResponse' structure.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Idempotency:** 'Idempotency-Key' prevents duplicate link generation on retry, strictly required by financial APIs.
+   * 2. **Security:** Masks user PII (names, emails) in DEBUG logs to maintain compliance while allowing tracing.
    */
   public async requestKYCData(options: RequestKYCDataOptions): Promise<KYCDataResponse> {
-    // 1. Extract the Bridge configuration from the context.
-    const config = bridgeConfig;
+    const config = bridgeConfig; // WHY: Lazily validates ENV variables on first access.
 
-    // 2. Log the intent to request KYC data (without sensitive info).
     this.context.logger.debug({ options: maskData(options) }, 'Requesting KYC data from Bridge');
 
-    // 3. Execute the POST request to the Bridge API.
     const response = await fetch(`${config.url}/kyc_links`, {
       method: 'POST',
       headers: {
-        'Api-Key': config.apiKey,
+        'Api-Key': config.apiKey, // WHY: Authenticates our platform with Bridge.
         'Content-Type': 'application/json',
-        'Idempotency-Key': options.idempotency_key,
+        'Idempotency-Key': options.idempotency_key, // WHY: Prevents double-processing on network retries.
       },
       body: JSON.stringify({
         email: options.email,
-        type: 'individual',
+        type: 'individual', // HOW: We currently only support individual account types.
         full_name: options.full_name,
-        endorsements: config.endorsements,
+        endorsements: config.endorsements, // HOW: Specific permissions required for this account.
         redirect_uri: options.redirect_uri,
       }),
     });
 
-    // 4. Check if the request was successful.
     if (!response.ok) {
-      // Attempt to parse the error body for better debugging.
       const errorBody = await response.json().catch(() => ({}));
-      // Security: Bridge errors might contain PII.
+
+      // WHY: We log technical details for developers but throw a generic message for security.
       this.context.logger.debug({ error: errorBody }, 'Bridge KYC technical failure details');
       this.context.logger.error({ status: response.status }, 'Bridge KYC request failed');
+
       throw new Error(`Bridge API error ${response.status}`);
     }
 
-    // 5. Parse the successful response.
     const data = (await response.json()) as KYCDataResponse;
-
-    // 6. Return the data, ensuring it matches the expected interface.
     return data;
   }
 
   /**
-   * Requests a Terms of Service link from Bridge.
+   * requestTosLink
    *
-   * @param options Parameters for the ToS link request (idempotency_key).
-   * @returns The ToS link response from Bridge.
+   * Generates a unique link for the user to accept Bridge's legal Terms of Service.
+   *
+   * HOW IT WORKS:
+   * Issues a POST to '/customers/tos_links' using the cached 'apiKey'.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Separation of Concerns:** ToS acceptance is a distinct step in the Bridge onboarding protocol
+   * that must be handled separately from identity verification.
    */
   public async requestTosLink(options: RequestTosLinkOptions): Promise<TosLinkResponse> {
-    // 1. Extract the Bridge configuration from the context.
     const config = bridgeConfig;
 
-    // 2. Log the intent to request ToS link.
     this.context.logger.debug({ options: maskData(options) }, 'Requesting ToS link from Bridge');
 
-    // 3. Execute the POST request to the Bridge API.
     const response = await fetch(`${config.url}/customers/tos_links`, {
       method: 'POST',
       headers: {
@@ -95,29 +102,21 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
       },
     });
 
-    // 4. Check if the request was successful.
     if (!response.ok) {
-      // Attempt to parse the error body for better debugging.
       const errorBody = await response.json().catch(() => ({}));
-      // Security: Bridge errors might contain PII.
       this.context.logger.debug({ error: errorBody }, 'Bridge ToS link technical failure details');
       this.context.logger.error({ status: response.status }, 'Bridge ToS link request failed');
       throw new Error(`Bridge API error ${response.status}`);
     }
 
-    // 5. Parse the successful response.
     const result = (await response.json()) as TosLinkResponse;
 
-    // 6. Log the response for debugging purposes.
-    this.context.logger.debug({ result }, 'Bridge ToS link response received');
-
-    // 7. Ensure the url property exists.
     if (!result || !result.url) {
+      // WHY: Defensive check to ensure the external vendor didn't return a malformed success response.
       this.context.logger.error('Bridge ToS link response missing "url" property');
       throw new Error('Bridge ToS link response missing "url" property');
     }
 
-    // 8. Return the response object.
     return result;
   }
 }

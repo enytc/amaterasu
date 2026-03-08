@@ -1,19 +1,25 @@
 // Module imports
-import { WalletGroupType } from '@prisma/client';
+import { WalletGroupType } from '@prisma/client'; // WHY: Database types for strict wallet categorization.
 
 // Application imports
-import { WalletImplementation } from '@domains/portfolio/wallets/implementations/wallet';
-import { Context } from '@framework/interfaces/context';
-import { IGrpcService } from '@framework/interfaces/grpc';
-import { ImplementationMode } from '@framework/interfaces/implementation';
-import { KMSType } from '@shared/adapters/kms/interface';
+import { WalletImplementation } from '@domains/portfolio/wallets/implementations/wallet'; // WHY: Business logic implementation for wallet operations.
+import { Context } from '@framework/interfaces/context'; // WHY: Global dependency container.
+import { IGrpcService } from '@framework/interfaces/grpc'; // WHY: Contract for internal gRPC service definitions.
+import { ImplementationMode } from '@framework/interfaces/implementation'; // WHY: Mode classification (gRPC vs Consumer).
+import { KMSType } from '@shared/adapters/kms/interface'; // WHY: Scope identifiers for key management operations.
 
 /**
- * WalletService Class
+ * WalletService
+ *
+ * gRPC Service implementation for the Wallets domain.
  *
  * HOW IT WORKS:
- * Acts as a gRPC wrapper around the WalletImplementation business logic.
- * It handles the mapping between gRPC numeric enums and internal string-based domain types.
+ * Acts as a lightweight proxy between internal system components (CLI, Tasks) and the domain logic.
+ * Enforces strict type mapping between external gRPC definitions and internal Prisma/Shared enums.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Separation of Concerns:** External clients only see the gRPC interface, allowing the internal implementation to evolve independently.
+ * **High Performance:** gRPC provides a low-latency transport for system-level operations like wallet creation sagas.
  */
 export default class WalletService implements IGrpcService {
   public readonly name: string = 'WalletService';
@@ -25,40 +31,48 @@ export default class WalletService implements IGrpcService {
 
   public readonly handlers = {
     /**
-     * Proxies the wallet group creation request to the WalletImplementation.
+     * CreateWalletGroup
+     *
+     * HOW IT WORKS:
+     * 1. Maps the gRPC numeric 'type' to our internal 'WalletGroupType'.
+     * 2. Delegates the synchronization and persistence to 'WalletImplementation'.
+     *
+     * WHY: Centralizes the initialization logic for multi-tenant wallet tiers.
      */
     CreateWalletGroup: async (context: Context, request: any) => {
       context.logger.info({ type: request.type }, 'gRPC: CreateWalletGroup called');
 
-      // 1. Map gRPC numeric enums to internal domain types
+      // 1. Enum Mapping.
+      // WHY: Maps proto numeric enums to internal string-based business constants.
       const type = request.type === 0 ? WalletGroupType.ACCOUNT : WalletGroupType.VAULT;
 
-      // 2. Instantiate implementation and execute
       const walletImpl = new WalletImplementation(ImplementationMode.gRPC, context);
       const result = await walletImpl.createWalletGroup(type);
 
-      // 3. Return response mapped to proto fields
-      // If result is null, return empty string or handle accordingly.
       return {
         id: result || '',
       };
     },
 
     /**
-     * Proxies the wallet creation request to the WalletImplementation.
+     * CreateBlockchainWallet
+     *
+     * HOW IT WORKS:
+     * 1. Resolves cryptographic parameters from the gRPC request.
+     * 2. Triggers the secure multi-chain wallet creation pipeline.
+     *
+     * WHY: Gateway for the KMS worker to interact with our domain logic via gRPC.
      */
     CreateBlockchainWallet: async (context: Context, request: any) => {
       context.logger.info({ externalId: request.external_id }, 'gRPC: CreateBlockchainWallet called');
 
-      // 1. Map gRPC numeric enums to internal domain types
+      // 1. Parameter Resolution.
       const type = request.type === 0 ? WalletGroupType.ACCOUNT : WalletGroupType.VAULT;
       const kmsType = request.kms_type === 0 ? KMSType.ACCOUNT : KMSType.VAULT;
 
-      // 2. Instantiate implementation and execute
       const walletImpl = new WalletImplementation(ImplementationMode.gRPC, context);
       const result = await walletImpl.createBlockchainWallet(request.external_id, type, kmsType);
 
-      // 3. Return response mapped to proto fields
       return {
         id: result.id,
         public_address: result.publicAddress,

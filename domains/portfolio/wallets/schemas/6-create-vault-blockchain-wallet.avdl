@@ -1,7 +1,11 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol CreateVaultBlockchainWallet {
+  /**
+   * CreateVaultBlockchainWalletParams
+   * WHY: Trigger for external provider interaction to secure high-value vault assets.
+   */
   record CreateVaultBlockchainWalletParams {
-    string vaultWalletId;
-    string type;
+    string vaultWalletId; // WHY: Primary key of the local vault record.
+    string type;          // WHY: Classification as a VAULT for specialized KMS key usage.
   }
 }

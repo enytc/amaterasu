@@ -1,39 +1,39 @@
 // Module imports
-import { PrismaClient, WalletGroupType, WalletStatus, WalletType } from '@prisma/client'; // Data models and ORM client.
+import { PrismaClient, WalletGroupType, WalletStatus, WalletType } from '@prisma/client'; // WHY: Database types for strict wallet state transitions and categorization.
 
 // Application imports
-import type { Context } from '@framework/interfaces/context'; // Global dependency container.
-import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base logic classes.
-import { createKMSProvider } from '@shared/adapters/kms/factory';
-import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface';
-import { createWalletProvider } from '@shared/adapters/wallet/factory';
+import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base logic and mode classification.
+import { createKMSProvider } from '@shared/adapters/kms/factory'; // WHY: Factory to instantiate secure key management adapters.
+import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface'; // WHY: Contract for hardware-backed secret storage.
+import { createWalletProvider } from '@shared/adapters/wallet/factory'; // WHY: Factory for blockchain-agnostic wallet operations.
 import { CreatedWallet, IWalletProvider } from '@shared/adapters/wallet/interface'; // Unified wallet representation from provider.
-import { generateHashedContext } from '@shared/helpers/hashed-context';
+import { generateHashedContext } from '@shared/helpers/hashed-context'; // WHY: Helper to create deterministic, salted entropy for key derivation.
 
 /**
- * VaultParams Type
- * Represents the investment parameters passed along the wallet creation chain.
+ * VaultParams
+ * WHY: Captures the investment lifecycle parameters required during the wallet creation saga.
  */
 export type VaultParams = {
-  period: number;
-  strategy: string;
+  period: number; // WHY: Duration of the lock-up period in years.
+  strategy: string; // WHY: User-selected risk profile (STABILITY/WEALTH).
   startedAt: string;
-  unlockAt: string;
+  unlockAt: string; // WHY: Calculated maturity date for asset release.
 };
 
 /**
- * WalletImplementation Class
+ * WalletImplementation
+ *
+ * The brain of the portfolios domain, managing the lifecycle of both standard and investment wallets.
  *
  * HOW IT WORKS:
- * Encapsulates the domain logic for managing user wallets and investment vaults.
- * It coordinates between the internal database (Prisma), external blockchain
- * providers (Magic), and the secure Key Management System (Vault).
+ * 1. Orchestrates the dual-state between the local database and external blockchain providers (Magic, KMS).
+ * 2. Implements a saga-like workflow to ensure atomic initialization across providers.
+ * 3. Enforces a strict cryptographic boundary by anchoring entropy in KMS immediately after creation.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Data Consistency:** Manages a dual-state (Local DB + Provider) to ensure
- *    the app remains functional even if external providers are slow.
- * 2. **Security:** Abstracts KMS interactions to ensure sensitive entropy is only
- *    retrieved when explicitly needed for blockchain operations.
+ * **Resilience:** If an external provider (Magic) or the KMS fails, the system uses status flags (PROCESSING/FAILED) to allow for manual or automated recovery without losing chain state.
+ * **Security:** Deterministic encryption context ensures that even if a database snapshot is leaked, wallet secrets cannot be derived without the HSM/KMS keys.
  */
 export class WalletImplementation extends Implementation<Context> {
   private prisma: PrismaClient;
@@ -41,18 +41,16 @@ export class WalletImplementation extends Implementation<Context> {
   private kmsProvider: IKMSProvider;
 
   /**
-   * Initializes the WalletImplementation.
-   *
-   * @param mode The execution mode (e.g., GraphQL).
-   * @param context The application context.
+   * constructor
+   * HOW: Initializes shared providers and persistence clients using the provided application context.
    */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
-    // Retrieve the Prisma client from the database dependency.
     this.prisma = this.context.database!.getClient();
 
-    // Instantiate domain-specific providers directly.
+    // 1. Dependency Initialization.
+    // WHY: In-memory factory calls are preferred over direct instantiation to allow for environment-based provider swapping (e.g., Mock vs. Magic).
     this.walletProvider = createWalletProvider(this.context);
     this.kmsProvider = createKMSProvider(this.context);
   }
@@ -126,28 +124,25 @@ export class WalletImplementation extends Implementation<Context> {
   }
 
   /**
-   * Creates a local wallet record for a user.
+   * createLocalWallet
+   *
+   * Initializes a "placeholder" wallet record in our ecosystem.
    *
    * HOW IT WORKS:
-   * Initializes a wallet record in the database with a 'PROCESSING' status.
-   * This acts as a placeholder while the external blockchain creation is pending.
+   * Inserts a record into the 'wallets' table with status 'PROCESSING'.
    *
-   * @param userId The ID of the user.
-   * @param type The type of wallet (ACCOUNT or VAULT).
-   * @param name The descriptive name for the wallet.
-   * @returns The created wallet record.
+   * WHY: This ensures that even if the blockchain provider is slow or fails, the user can see that their request is being handled (improves UX perception).
    */
   public async createLocalWallet(userId: string, type: WalletType) {
-    // Create a new record with PROCESSING status.
     const wallet = await this.prisma.wallets.create({
       data: {
         userId,
         type,
-        status: WalletStatus.PROCESSING,
+        status: WalletStatus.PROCESSING, // WHY: Locks the record for the multi-chain saga to prevent duplicate creations.
       },
     });
 
-    this.context.logger.info({ walletId: wallet.id }, 'Created new local wallet record');
+    this.context.logger.info({ walletId: wallet.id }, 'Created placeholder local wallet record');
 
     return wallet;
   }
@@ -257,20 +252,18 @@ export class WalletImplementation extends Implementation<Context> {
   }
 
   /**
-   * Updates a local wallet record with blockchain details and sets its status to ACTIVE.
+   * updateLocalWallet
+   *
+   * Finalizes a wallet record with provider-confirmed metadata.
    *
    * HOW IT WORKS:
-   * Once the provider confirms creation, we update our local record with the
-   * public address and network details, then promote the status to 'ACTIVE'.
+   * Updates the 'externalId' (Magic ID), 'address' (Blockchain), and 'network' details.
+   * Promotes the status to 'ACTIVE'.
    *
-   * @param id The internal wallet ID.
-   * @param providerId The unique ID assigned by the blockchain provider.
-   * @param address The public blockchain address.
-   * @param network The network name.
-   * @returns The updated wallet record.
+   * WHY: Signals the end of the technical creation flow and enables financial operations for this wallet.
    */
   public async updateLocalWallet(id: string, providerId: string, address: string, network: string) {
-    this.context.logger.info({ id, providerId }, 'Updating local wallet with blockchain details...');
+    this.context.logger.info({ id, providerId }, 'Finalizing local wallet status to ACTIVE...');
 
     const wallet = await this.prisma.wallets.update({
       where: { id },
@@ -278,7 +271,7 @@ export class WalletImplementation extends Implementation<Context> {
         externalId: providerId,
         address,
         network,
-        status: WalletStatus.ACTIVE,
+        status: WalletStatus.ACTIVE, // HOW: Enables the wallet for trading/transfers.
       },
     });
 

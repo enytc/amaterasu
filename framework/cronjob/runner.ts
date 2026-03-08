@@ -16,9 +16,19 @@ import cron, { NodeCron, ScheduledTask, TaskOptions } from 'node-cron'; // Cron 
 import path from 'path'; // Node.js path module.
 
 /**
- * CronJobRunner Class
- * Manages the scheduling, execution, and lifecycle of cron jobs.
- * Implements distributed locking for hyper-scale environments (K8s) and lifecycle management.
+ * CronJobRunner
+ *
+ * Distributed scheduler for periodic background maintenance.
+ *
+ * HOW IT WORKS:
+ * 1. Leverages 'node-cron' for local scheduling.
+ * 2. Implements a Redis-backed "Global Mutex" to prevent concurrent execution across the cluster.
+ * 3. Integrates with Sentry Cron for observability and heartbeat monitoring.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **High Availability:** Ensures that even with multiple service replicas, a cron only runs once per tick.
+ * 2. **Resilience:** Automatic lock expiration (TTL) prevents "zombie locks" if a pod crashes during execution.
+ * 3. **Observability:** Centralizes telemetry for all background jobs, making "silent failures" visible in monitoring.
  */
 class CronJobRunner {
   private readonly context: Context; // Application context (logger, db, etc.).
@@ -30,7 +40,8 @@ class CronJobRunner {
 
   /**
    * Initializes the runner with context.
-   * @param context The application context containing dependencies like MemoryDatabase.
+   *
+   * @param context The application context.
    * @param lockingDatabase Dedicated Redis client for distributed locking.
    * @param cron NodeCron instance (instrumented or raw).
    */
@@ -43,7 +54,8 @@ class CronJobRunner {
 
   /**
    * Schedules a cron job with distributed locking and resource management.
-   * @param job The cron job definition implementing ICronJob.
+   *
+   * @param job The cron job definition.
    */
   public async schedule(job: ICronJob) {
     // Validate the cron syntax to prevent runtime crashes.
@@ -56,29 +68,31 @@ class CronJobRunner {
     }
 
     const options: TaskOptions = {
-      name: config.core.service.name, // Identify the job in Sentry/Logs.
-      timezone: job.timezone, // Respect timezone (e.g. UTC).
-      noOverlap: job.noOverlap, // Prevent local overlap within this process.
+      name: config.core.service.name, // Identify the job in monitors.
+      timezone: job.timezone, // Respect organizational timezone requirements.
+      noOverlap: job.noOverlap, // Local overlap prevention within this pod.
     };
 
     // Initialize Kafka Publisher if data streaming is required.
-    // We create it once and reuse it to avoid connection churn.
+    // WHY: We create it as a singleton per runner to maintain persistent connections and reduce overhead.
     if (job.requireDataStreaming) {
       this.context.logger.info('Initializing Kafka publisher...');
       this.publisher = await createPublisher(this.context);
 
+      // Register Avro schemas for schema registry compliance.
       await this.publisher.registerSchemas(job.useSchemas);
 
+      // Connect to the cluster.
       await this.publisher.connectPublisher();
       this.context.logger.info('Kafka publisher connected');
     }
 
     /**
-     * The core handler wrapper.
-     * Manages distributed locking, error reporting, and context injection.
+     * Local Handler Wrapper
+     * Manages distributed locking and observability for every tick.
      */
     const jobHandler = async () => {
-      // Enrich logger with job-specific metadata for traceability.
+      // Enrich logger for traceability.
       this.context.logger = this.context.logger.child({
         cron_job_name: job.constructor.name,
         cron_job_schedule: job.schedule,
@@ -87,14 +101,12 @@ class CronJobRunner {
       });
 
       // Distributed Locking Strategy:
-      // In a clustered environment (e.g., Kubernetes), multiple pods run this scheduler.
-      // We use Redis (dedicated lockingDatabase) to ensure ONLY ONE instance executes the job per schedule tick.
+      // USAGE: Uses a dedicated Redis DB to ensure exactly-once execution across horizontal replicas.
       const lockKey = `cron:lock:${job.constructor.name}`;
-      const lockTTL = 30 * 60; // 30 minutes TTL. Prevents deadlocks if the instance crashes mid-job.
+      const lockTTL = 30 * 60; // 30 minutes safe margin before auto-release.
 
       try {
-        // Attempt to acquire lock: SET NX (Not Exists) with Expiration.
-        // Returns 'OK' if acquired, null if already locked.
+        // Attempt to acquire lock (SET NX).
         const acquired = await this.lockingDatabase.getConnection().set(lockKey, 'locked', {
           NX: true,
           EX: lockTTL,
@@ -102,73 +114,70 @@ class CronJobRunner {
 
         if (!acquired) {
           this.context.logger.info('Job skipped: Lock held by another instance.');
-          return; // Exit silently; another instance is handling it.
+          return;
         }
       } catch (error) {
+        // FAIL-SAFE: If the locking database is down, we skip the job to prevent potential duplicate processing disasters.
         this.context.logger.error(error, 'Failed to acquire distributed lock. Skipping job for safety.');
-        return; // Fail safe: If Redis is down, we skip to avoid potential duplicate processing catastrophe.
+        return;
       }
 
       this.context.logger.info('Lock acquired. Running job...');
 
-      // Notify Sentry: "Check-in" started.
+      // Notify Sentry: Start job session.
       const checkInId = createCronJobCheckIn(job.constructor.name);
 
       try {
-        // Execute the actual business logic.
-        // Inject the (potentially reused) publisher and the checkpoint helper into the context.
+        // Execute domain logic.
         await job.handler({
           ...this.context,
           dataStreaming: this.publisher || undefined,
           cronJobCheckpoint: this.checkpoint,
         });
 
-        // Notify Sentry: Job success.
+        // Notify Sentry: Successful completion.
         markCronJobAsSuccess(job.constructor.name, checkInId);
         this.context.logger.info('Job completed successfully');
       } catch (error) {
-        // Handle failures.
         this.context.logger.error(error, 'An error occurred inside the job');
 
-        // Notify Sentry: Job failed.
+        // Notify Sentry: Execution failure.
         markCronJobAsFailed(job.constructor.name, checkInId);
 
+        // Capture rich telemetry for the failure.
         const errorID = captureException(error, {
           transactionName: `Cronjob: ${job.constructor.name}`,
           tags: {
-            cron_job: job.constructor.name,
-            schedule: job.schedule,
+            cron_job: job.constructor.name, // HOW: Adds a tag for the cron job name. WHY: To allow filtering and searching for errors related to specific jobs in Sentry.
+            schedule: job.schedule, // HOW: Adds a tag for the cron job schedule. WHY: To provide additional context about the job's configuration.
           },
           contexts: {
             'Execution Details': {
               whatsHappening: 'The node-cron execution wrapper caught an exception either because the job handler crashed or the distributed Redis locking mechanism failed.',
               expectedOutcome:
-                'The scheduled cron job should have successfully acquired the distributed lock, fully executed its background batch logic (e.g., pruning databases, sending emails), explicitly reported a success check-in back to Sentry, and gracefully released the lock.',
-              possibleCauses:
-                '1. The background job logic threw an unhandled error. 2. Redis connection failed preventing distributed lock acquisition or release. 3. Database timeout during a long-running batch query.',
+                'The scheduled cron job should have successfully acquired the distributed lock, fully executed its background batch logic, explicitly reported a success check-in back to Sentry, and gracefully released the lock.',
+              possibleCauses: '1. The background job logic threw an unhandled error. 2. Redis connection failed. 3. Database timeout.',
             },
           },
           extra: {
-            lockKey,
-            hasCheckInId: !!checkInId,
+            lockKey, // HOW: Includes the lock key in the metadata. WHY: Helps identify which job's lock failed.
+            hasCheckInId: !!checkInId, // HOW: Boolean flag for check-in existence. WHY: Confirms if Sentry session was active.
           },
         });
         this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
       } finally {
-        // Lock Release Strategy:
-        // We explicitly release the lock to allow the next scheduled run to proceed.
-        // Note: In extremely frequent schedules (< execution time), local 'noOverlap' handles overlap.
+        // Lock Release: Always attempt to release even if execution failed.
+        // If release fails, TTL will eventually clear it.
         try {
           await this.lockingDatabase.getConnection().del(lockKey);
           this.context.logger.debug('Distributed lock released');
         } catch (releaseError) {
-          // Non-critical error: TTL will eventually clear it.
           this.context.logger.warn(releaseError, 'Failed to release distributed lock');
         }
       }
     };
 
-    // Schedule the wrapped handler with node-cron.
+    // Instantiate schedule via node-cron.
     const scheduledJob = this.cron.schedule(job.schedule, jobHandler, options);
     this.jobs.push(scheduledJob);
 
@@ -177,7 +186,7 @@ class CronJobRunner {
   }
 
   /**
-   * Starts all scheduled local cron tasks.
+   * Starts all scheduled local tasks.
    */
   public startAll(): void {
     this.jobs.forEach((job) => {
@@ -192,14 +201,13 @@ class CronJobRunner {
   }
 
   /**
-   * Stops all local tasks and cleans up resources.
+   * Stops all tasks and releases network resources.
    */
   public async stopAll(): Promise<void> {
     this.jobs.forEach((job) => {
       job.stop();
     });
 
-    // Gracefully disconnect the Kafka publisher if it exists.
     if (this.publisher) {
       await this.publisher.disconnectPublisher();
       this.context.logger.info('Kafka publisher disconnected');
@@ -210,9 +218,15 @@ class CronJobRunner {
 }
 
 /**
- * Factory to create and bootstrap the CronJobRunner.
- * Handles dependency injection and lifecycle hooks.
- * @param context The base application context.
+ * createCronJobRunner Factory
+ *
+ * Bootstraps the runner by dynamically loading the target job and initializing dependencies.
+ *
+ * HOW IT WORKS:
+ * 1. Resolves the job class file based on the service name.
+ * 2. Connects to mandatory and job-requested databases.
+ * 3. Wraps the scheduler in Sentry instrumentation.
+ * 4. Configures process-level signal listeners for graceful shutdown.
  */
 export const createCronJobRunner = async (context: Context): Promise<CronJobRunner> => {
   const serviceName = config.core.service.name;
@@ -220,31 +234,28 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
 
   context.logger.info('Loading cron job...');
 
-  // Dynamically load the cron job class based on service name convention.
+  // Dynamically load the cron job class.
   const CronJob = await import(path.join(process.cwd(), servicePath));
   const cronJob: ICronJob = new CronJob.default();
 
   context.logger.info(`Cron job ${cronJob.constructor.name} loaded successfully`);
 
-  // Initialize shared dependencies (DB, etc.).
+  // Initialize shared system dependencies.
   const deps = createDependencies(context);
   context = await deps.load();
 
   context.logger.info('All system dependencies loaded successfully');
 
-  // Connect to Primary Database if required.
+  // Connect to Prisma if required.
   if (cronJob.requireDatabase) {
     await context.database?.connect();
   }
 
-  // Connect to Redis/Dragonfly for Distributed Locking.
-  // We use the dedicated 'cronjobs' DB to isolate locking keys from other traffic.
-  // This is critical for the runner itself to prevent duplicate execution across replicas.
+  // Connect to Redis for distributed locking.
   const lockingDatabase = createMemoryDatabase(context, config.data.redis.cronjobs);
   await lockingDatabase.connect();
 
-  // Connect to Redis/Dragonfly for Business Logic.
-  // We use the database specified by the job to allow isolation or shared state.
+  // Connect to Redis for job state management (checkpointing).
   let memoryDatabase: IMemoryDatabase | undefined;
   if (cronJob.requireMemoryDatabase) {
     const dbName = cronJob.memoryDatabaseName;
@@ -259,31 +270,32 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
     context = { ...context, memoryDatabase };
   }
 
-  // Wrap cron with Sentry instrumentation ONLY when creating an actual runner instance.
-  // WHY: This prevents "Skipping Sentry Cron instrumentation" debug logs from appearing
-  // in services that do not actually run cron jobs (but import the runner module).
+  // Instrument node-cron with Sentry.
   const cronWithCheckIn = wrapCronJob(cron);
 
   const cronJobRunner = new CronJobRunner(context, lockingDatabase, cronWithCheckIn);
 
-  // Schedule the job.
+  // Schedule the specific job.
   await cronJobRunner.schedule(cronJob);
 
-  // Define graceful shutdown logic.
+  /**
+   * Graceful Shutdown Handler
+   * WHY: Prevents data corruption by allowing current batch items to potentially finish or release locks.
+   */
   const gracefulShutdown = async () => {
     context.logger.info('Shutting down CronJob runner gracefully...');
 
     try {
-      await cronJobRunner.stopAll(); // Stop jobs and Kafka.
-      await lockingDatabase.disconnect(); // Close locking Redis.
+      await cronJobRunner.stopAll();
+      await lockingDatabase.disconnect();
       if (memoryDatabase) {
-        await memoryDatabase.disconnect(); // Close business logic Redis.
+        await memoryDatabase.disconnect();
       }
       if (cronJob.requireDatabase) {
-        await context.database?.disconnect(); // Close DB.
+        await context.database?.disconnect();
       }
-      await deps.close(); // Close other deps.
-      await flushErrors(); // Flush Sentry.
+      await deps.close();
+      await flushErrors(); // Ensure Sentry events are sent.
 
       context.logger.info('CronJob runner shutdown complete');
     } catch (error) {
@@ -293,7 +305,7 @@ export const createCronJobRunner = async (context: Context): Promise<CronJobRunn
     process.exit(0);
   };
 
-  // Listen for termination signals.
+  // Register OS listeners.
   process.on('SIGINT', gracefulShutdown);
   process.on('SIGTERM', gracefulShutdown);
 

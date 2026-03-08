@@ -1,32 +1,27 @@
 // Application imports
-import { Context } from '@framework/interfaces/context';
-import { IKMSProvider, KMSSecretData, KMSType } from '@shared/adapters/kms/interface';
+import { Context } from '@framework/interfaces/context'; // Universal execution context.
+import { IKMSProvider, KMSSecretData, KMSType } from '@shared/adapters/kms/interface'; // KMS contracts and types.
 
 /**
- * KMSMockProvider Class
+ * KMSMockProvider
  *
- * An in-memory implementation of the IKMSProvider for local development and testing.
- * This avoids the need for a running Vault instance while still providing a functional
- * interface for secret management.
+ * High-fidelity in-memory implementation of the 'IKMSProvider' contract for local development.
  *
- * NOTE: Data is NOT persistent across application restarts.
+ * HOW IT WORKS:
+ * Simulates a HashiCorp Vault KV-v2 engine by managing nested Maps of secret data in RAM.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Zero External Dependencies:** Ensures that the backend can be developed and tested without a live Vault instance.
+ * 2. **State Isolation:** By using nested Maps, we prevent collisions between account-level and vault-level secrets.
  */
 export class KMSMockProvider implements IKMSProvider {
-  /**
-   * Application context for logging.
-   */
-  private readonly context: Context;
-
-  /**
-   * In-memory store for secrets.
-   * Structure: { type: { path: { key: value } } }
-   */
+  private readonly context: Context; // Ref to global context for tracing and logging.
+  // In-memory store organized by [TYPE] -> [PATH] -> [DATA]
   private readonly store: Map<string, Map<string, KMSSecretData>>;
 
   /**
-   * Initializes the KMS mock provider.
-   *
-   * @param context The application context.
+   * constructor
+   * WHY: Injects context to ensure mock operations are traceable and observable.
    */
   constructor(context: Context) {
     this.context = context;
@@ -34,12 +29,16 @@ export class KMSMockProvider implements IKMSProvider {
   }
 
   /**
-   * Stores a secret in the in-memory store.
+   * storeSecret
    *
-   * @param type The scope of the secret (accounts or vaults).
-   * @param path The specific path/key for the secret.
-   * @param data The key-value pairs to store.
-   * @returns A promise resolving when the operation is complete.
+   * Persists a sensitive payload to the in-memory mock store.
+   *
+   * HOW IT WORKS:
+   * 1. Retrieves the secondary map for the given secret 'type'.
+   * 2. Merges the new 'data' with any existing data at the 'path' (simulating PATCH behavior).
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Realism:** Mocking the KV-v2 patch behavior ensures that code relying on incremental secret updates works as expected.
    */
   public async storeSecret(type: KMSType, path: string, data: KMSSecretData): Promise<void> {
     this.context.logger.debug({ type, path }, '[KMSMock] Storing secret');
@@ -50,18 +49,21 @@ export class KMSMockProvider implements IKMSProvider {
 
     const typeMap = this.store.get(type)!;
 
-    // KV-v2 patch behavior simulation: Merge with existing data if present
+    // HOW: Simulates HashiCorp Vault PATCH behavior by merging objects.
     const existing = typeMap.get(path) || {};
     typeMap.set(path, { ...existing, ...data });
   }
 
   /**
-   * Retrieves a secret from the in-memory store.
+   * getSecret
    *
-   * @param type The scope of the secret (accounts or vaults).
-   * @param path The specific path/key for the secret.
-   * @returns A promise resolving to the stored key-value pairs.
-   * @throws Error if the secret is not found (simulating Vault 404).
+   * Retrieves a previously stored secret from the mock memory.
+   *
+   * HOW IT WORKS:
+   * Looks up the 'path' within the 'type' Map.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Failure Fidelity:** Throws an error structured like Vault's 404 response if the secret is missing, ensuring error-handling logic is tested.
    */
   public async getSecret(type: KMSType, path: string): Promise<KMSSecretData> {
     this.context.logger.debug({ type, path }, '[KMSMock] Retrieving secret');
@@ -70,6 +72,7 @@ export class KMSMockProvider implements IKMSProvider {
     const secret = typeMap?.get(path);
 
     if (!secret) {
+      // WHY: Simulating the exact error message format returned by HashiCorp Vault.
       this.context.logger.error({ type, path }, '[KMSMock] Secret not found');
       throw new Error(`KMS API error 404: {"errors":["secret not found at ${type}/${path}"]}`);
     }

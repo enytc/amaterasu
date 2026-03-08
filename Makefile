@@ -108,7 +108,7 @@ type-check: ## Verify TypeScript type safety across the entire project
 	@npx tsc --noEmit
 
 count-lines: ## Analyze codebase size statistics (cloc)
-	@cloc --exclude-dir=node_modules .
+	@cloc --exclude-dir=node_modules,dist,coverage .
 
 # --- Build & Artifacts ---
 

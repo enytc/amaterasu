@@ -1,17 +1,16 @@
 // Application imports
-import { maskData } from '@framework/helpers/mask-data';
-import { Context } from '@framework/interfaces/context';
-import { CreatedWallet, CreatedWalletGroup, CreateWalletOptions, IWalletProvider } from '@shared/adapters/wallet/interface';
-import { magicConfig } from '@shared/providers/magic/configuration';
+import { maskData } from '@framework/helpers/mask-data'; // Utility to sanitize sensitive PII from logs.
+import { Context } from '@framework/interfaces/context'; // Universal execution context.
+import { CreatedWallet, CreatedWalletGroup, CreateWalletOptions, IWalletProvider } from '@shared/adapters/wallet/interface'; // Abstract wallet contract and DTOs.
+import { magicConfig } from '@shared/providers/magic/configuration'; // Local Magic environment settings.
 
 /**
  * --- createWalletGroup Types ---
  */
 
 /**
- * MagicRawWalletGroupResponse Interface
- *
- * Internal representation of the raw response from Magic Wallet Group API.
+ * MagicRawWalletGroupResponse
+ * WHY: Internal interface to map the raw HTTP response from Magic Labs during group creation.
  */
 interface MagicRawWalletGroupResponse {
   data: {
@@ -25,9 +24,8 @@ interface MagicRawWalletGroupResponse {
 }
 
 /**
- * MagicRawWalletGroupsListResponse Interface
- *
- * Internal representation of the raw response from Magic Wallet Groups List API.
+ * MagicRawWalletGroupsListResponse
+ * WHY: Maps the paginated list response from Magic's wallet group management API.
  */
 interface MagicRawWalletGroupsListResponse {
   data: Array<{
@@ -45,9 +43,8 @@ interface MagicRawWalletGroupsListResponse {
  */
 
 /**
- * MagicRawWalletResponse Interface
- *
- * Internal representation of the raw response from Magic Wallet API.
+ * MagicRawWalletResponse
+ * WHY: Maps the raw payload for individual custodial wallets from Magic's TEE environment.
  */
 interface MagicRawWalletResponse {
   data: {
@@ -67,43 +64,49 @@ interface MagicRawWalletResponse {
 }
 
 /**
- * MagicProvider Class
+ * MagicProvider
  *
- * Implements interactions with Magic Labs API (TEE).
- * Handles Wallet Group and Wallet management.
+ * Concrete implementation of 'IWalletProvider' interfacing with Magic Labs' WaaS (Wallet-as-a-Service).
+ *
+ * HOW IT WORKS:
+ * Leverages Magic's Trusted Execution Environment (TEE) to provision and manage hierarchical wallets.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Security:** Magic's TEE ensures that private keys are never exposed even to our backend.
+ * 2. **Scalability:** Offloads complex key management and recovery logic to a specialized provider.
  */
 export class MagicProvider implements IWalletProvider {
-  /**
-   * Application context for configuration access and logging.
-   */
-  private readonly context: Context;
+  private readonly context: Context; // Ref to global context for tracing and logging.
 
   /**
-   * Initializes the Magic provider.
-   *
-   * @param context The application context containing Magic configuration.
+   * constructor
+   * WHY: Injects context to enable structured logging of wallet life-cycle events.
    */
   constructor(context: Context) {
     this.context = context;
   }
 
   /**
-   * Creates a new Wallet Group in Magic TEE.
+   * createWalletGroup
    *
-   * @param resourceId The customer-provided resource ID for the wallet group.
-   * @returns A promise resolving to the created wallet group details.
+   * Provisions a new logical container for a collection of wallets in Magic's system.
+   *
+   * HOW IT WORKS:
+   * Issues a POST request to '/wallet_group' with a customer-defined 'resource_id'.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Organization:** Wallet groups allow us to group wallets.
    */
   public async createWalletGroup(resourceId: string): Promise<CreatedWalletGroup> {
-    const config = magicConfig;
+    const config = magicConfig; // WHY: Lazily validates credentials before use.
 
     this.context.logger.debug({ resourceId }, 'Creating Magic Wallet Group');
 
-    // Make the request to Magic Labs API
     const response = await fetch(`${config.url}/wallet_group`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-magic-secret-key': config.secretKey,
+        'x-magic-secret-key': config.secretKey, // WHY: Authenticates the request with Magic's management API.
       },
       body: JSON.stringify({
         metadata: {
@@ -112,16 +115,16 @@ export class MagicProvider implements IWalletProvider {
       }),
     });
 
-    // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      // Security: errorBody might contain traces of the request payload. Mask or debug log.
+
+      // WHY: Standardizing error logs for faster incident response.
       this.context.logger.debug({ error: errorBody }, 'Magic Wallet Group creation raw error body');
       this.context.logger.error({ status: response.status, resourceId }, 'Magic Wallet Group creation failed');
+
       throw new Error(`Magic API error ${response.status}`);
     }
 
-    // Parse and return the successful response
     const result = (await response.json()) as MagicRawWalletGroupResponse;
     const { data } = result;
 
@@ -134,18 +137,23 @@ export class MagicProvider implements IWalletProvider {
   }
 
   /**
-   * Creates a new Wallet in Magic TEE.
+   * createWallet
    *
-   * @param options Configuration for the new wallet.
-   * @returns A promise resolving to the created wallet details.
+   * Generates a new custodial wallet (typically ECDSA) within a specific Wallet Group.
+   *
+   * HOW IT WORKS:
+   * 1. Issues a POST to '/wallet' with an optional 'encryption_context' for extra security.
+   * 2. Maps the Magic-specific JSON response into our standardized 'CreatedWallet' interface.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Security:** We use 'maskData' on options to ensure that the 'encryptionContext' is never logged in plaintext.
    */
   public async createWallet(options: CreateWalletOptions): Promise<CreatedWallet> {
     const config = magicConfig;
-    const network = 'mainnet';
+    const network = 'mainnet'; // HOW: We default to mainnet for all custodial wallet provisioning.
 
     this.context.logger.debug({ options: maskData(options), network }, 'Creating Magic Wallet');
 
-    // Make the request to Magic Labs API
     const response = await fetch(`${config.url}/wallet`, {
       method: 'POST',
       headers: {
@@ -153,7 +161,7 @@ export class MagicProvider implements IWalletProvider {
         'x-magic-secret-key': config.secretKey,
       },
       body: JSON.stringify({
-        encryption_context: options.encryptionContext,
+        encryption_context: options.encryptionContext, // HOW: TEE-level encryption guard.
         network,
         wallet_group_id: options.walletGroupId,
         metadata: {
@@ -162,16 +170,16 @@ export class MagicProvider implements IWalletProvider {
       }),
     });
 
-    // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      // Security: options contains encryptionContext. MUST be masked.
+
+      // WHY: Detailed technical logging for developers, clean error message for consumers.
       this.context.logger.debug({ error: errorBody, options: maskData(options) }, 'Magic Wallet creation raw error details');
       this.context.logger.error({ status: response.status, resourceId: options.resourceId }, 'Magic Wallet creation failed');
+
       throw new Error(`Magic API error ${response.status}`);
     }
 
-    // Parse and return the successful response
     const result = (await response.json()) as MagicRawWalletResponse;
     const { data } = result;
 
@@ -189,17 +197,22 @@ export class MagicProvider implements IWalletProvider {
   }
 
   /**
-   * Retrieves the wallet group ID for a specific resource ID from Magic TEE.
+   * getWalletGroupId
    *
-   * @param resourceId The customer-provided resource ID to search for.
-   * @returns A promise resolving to the wallet group UUID if found, otherwise null.
+   * Lookups the unique UUID of a Wallet Group by its user-defined 'resourceId'.
+   *
+   * HOW IT WORKS:
+   * 1. Fetches all wallet groups from the '/wallet_groups' endpoint.
+   * 2. Iterates through the list to find a match on 'metadata.resource_id'.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Persistence Guard:** Used during user onboarding to check if a wallet infrastructure already exists before attempting creation.
    */
   public async getWalletGroupId(resourceId: string): Promise<string | null> {
     const config = magicConfig;
 
     this.context.logger.debug({ resourceId }, 'Searching for Magic Wallet Group ID...');
 
-    // Make the request to Magic Labs API
     const response = await fetch(`${config.url}/wallet_groups`, {
       method: 'GET',
       headers: {
@@ -207,7 +220,6 @@ export class MagicProvider implements IWalletProvider {
       },
     });
 
-    // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
       this.context.logger.debug({ error: errorBody, resourceId }, 'Magic Wallet Group listing raw error');
@@ -215,11 +227,13 @@ export class MagicProvider implements IWalletProvider {
       throw new Error(`Magic API error ${response.status}`);
     }
 
-    // Parse and find the wallet group by resource_id
     const result = (await response.json()) as MagicRawWalletGroupsListResponse;
+
+    // HOW: Client-side filtering as Magic currently lacks a direct lookup-by-meta API.
     const walletGroup = result.data.find((item) => item.metadata.resource_id === resourceId);
 
     if (!walletGroup) {
+      // WHY: Warning instead of error as 'null' is a valid business outcome (new user).
       this.context.logger.warn({ resourceId }, 'Magic Wallet Group not found for resourceId');
       return null;
     }

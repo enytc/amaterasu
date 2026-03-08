@@ -1,100 +1,114 @@
 // Application imports
-import { IConfiguration } from '@config/configuration'; // Global configuration interface.
-import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Interface for message streaming.
-import { ICurrentUser } from '@framework/interfaces/current-user'; // Interface for the authenticated user.
-import { IDatabase } from '@framework/interfaces/database'; // Interface for the SQL database wrapper.
-import { IInternationalization } from '@framework/interfaces/i18n'; // Interface for localization.
-import { IMemoryDatabase } from '@framework/interfaces/memory'; // Interface for Redis/KV store.
+import { IConfiguration } from '@config/configuration'; // Import the global configuration interface to ensure type-safe access to application settings (DB URLs, API keys, etc.).
+import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Import the Kafka consumer interface to define the contract for asynchronous message processing.
+import { ICurrentUser } from '@framework/interfaces/current-user'; // Import the current user interface to represent the identity of the authenticated agent performing the action.
+import { IDatabase } from '@framework/interfaces/database'; // Import the database interface to provide a standardized wrapper around the Prisma ORM for SQL interactions.
+import { IInternationalization } from '@framework/interfaces/i18n'; // Import the i18n interface to support multi-language responses and error messages.
+import { IMemoryDatabase } from '@framework/interfaces/memory'; // Import the memory database interface (Redis) for high-performance caching and state management.
 
 // Module imports
-import { IDataLoaders } from '@shared/helpers/dataloaders'; // Interface for GraphQL DataLoaders.
-import { IPaymentRailsProvider } from '@shared/adapters/payment-rails/interface'; // Interface for the Payment Rails provider.
-import { IIdentityProvider } from '@shared/adapters/identity/interface'; // Interface for the Identity provider.
-import { RedisPubSub } from 'graphql-redis-subscriptions'; // PubSub for GraphQL subscriptions.
-import pino from 'pino/pino'; // Logger type.
-import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Checkpoint helper for cron jobs.
+import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Import the cron checkpoint helper to persist the state of long-running background tasks.
+import { IIdentityProvider } from '@shared/adapters/identity/interface'; // Import the identity provider interface to handle external KYC and authentication services.
+import { IPaymentRailsProvider } from '@shared/adapters/payment-rails/interface'; // Import the payment provider interface to abstract interaction with external financial networks.
+import { IDataLoaders } from '@shared/helpers/dataloaders'; // Import GraphQL DataLoaders to solve the N+1 query problem by batching and caching database requests.
+import { RedisPubSub } from 'graphql-redis-subscriptions'; // Import the Redis-backed PubSub engine to enable scalable, real-time GraphQL subscriptions across multiple nodes.
+import pino from 'pino/pino'; // Import the Pino logger type to ensure structured, high-performance logging throughout the request lifecycle.
 
 /**
  * Context Type
  *
- * Represents the global state and dependency injection container available to:
- * - GraphQL Resolvers
- * - REST Handlers
- * - Cron Jobs
- * - Kafka Consumers
+ * The Context is the central "Dependency Injection" container and state holder for every unit of execution in the Amaterasu ecosystem.
  *
- * It acts as the single source of truth for request-scoped (or execution-scoped) data.
+ * HOW IT WORKS:
+ * 1. It is instantiated at the beginning of every request (GraphQL/REST) or event (Kafka/Cron).
+ * 2. It aggregates all required dependencies (database, logger, config) and security details (currentUser).
+ * 3. It is passed as a mandatory argument to every implementation, resolver, and helper function.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Testability:** By passing all dependencies via the Context, we can easily mock them in unit tests without global state pollution.
+ * 2. **Observability:** Carrying a `requestId` and a `logger` ensures that every log entry can be correlated to a specific execution trace.
+ * 3. **Consistency:** A unified context ensures that business logic behaves identically regardless of whether it's triggered by an API call or a background job.
  */
 export type Context = {
   /**
-   * The immutable application configuration.
+   * The read-only application configuration object.
+   * WHY: Centralized configuration prevents hardcoding and allows for environment-specific behavior.
    */
   config: IConfiguration;
 
   /**
-   * Structured logger instance.
-   * In request scopes, this is typically a child logger enriched with request IDs.
+   * An instance of the Pino logger, often a child logger with request-specific metadata.
+   * WHY: Enables structured logging which is essential for production monitoring and debugging.
    */
   logger: pino.Logger;
 
   // --- Optional Dependencies ---
-  // These are populated based on the service type (GraphQL vs REST vs Worker)
-  // or lazy-loaded during execution.
+  // These are optional because not every execution environment requires every dependency.
+  // For example, a pure business logic unit test might not need a Kafka producer.
 
   /**
-   * Internationalization helper for locale-aware responses.
+   * Helper for translating messages based on the user's preferred locale.
+   * WHY: Supports the global nature of the application and enhances user experience.
    */
   i18n?: IInternationalization;
 
   /**
-   * Wrapper for the primary SQL database (Prisma).
+   * The primary SQL database client (Prisma wrapper).
+   * WHY: Provides the interface for persistent data storage and complex querying.
    */
   database?: IDatabase;
 
   /**
-   * Wrapper for the in-memory store (Redis/DragonflyDB).
-   * Used for caching, rate limiting, and idempotency.
+   * The high-speed memory store (Redis/Dragonfly).
+   * WHY: Used for tasks that require low-latency state, such as rate limiting and caching.
    */
   memoryDatabase?: IMemoryDatabase;
 
   /**
-   * Interface for publishing and consuming async events.
+   * Interface for interacting with the Kafka message broker.
+   * WHY: Enables asynchronous, event-driven architecture and cross-domain communication.
    */
   dataStreaming?: IKafkaConsumer;
 
   /**
-   * Redis-based PubSub for handling GraphQL Subscriptions (WebSockets).
+   * Engine for handling real-time WebSocket events.
+   * WHY: Required for pushing updates to clients via GraphQL subscriptions in a distributed system.
    */
   pubSub?: RedisPubSub;
 
   /**
-   * Request-scoped DataLoaders for efficient N+1 query handling in GraphQL.
-   * Re-created for every request.
+   * Map of batched database loaders.
+   * WHY: Critical for GraphQL performance, ensuring that common entities are fetched in a single query per request.
    */
   dataLoaders?: IDataLoaders;
 
   /**
-   * Payment Rails data management provider.
+   * Provider for financial transaction execution.
+   * WHY: Decouples the core business logic from specific payment network implementations.
    */
   paymentRailsProvider?: IPaymentRailsProvider;
 
   /**
-   * Identity verification provider.
+   * Provider for person/entity identification.
+   * WHY: Standardizes how the system verifies users against external AML/KYC providers.
    */
   identityProvider?: IIdentityProvider;
 
   /**
-   * The authenticated user context (if a token was provided and verified).
+   * The identity and roles of the user making the request.
+   * WHY: Used for Authorization (RBAC) and audit logging of actions.
    */
   currentUser?: ICurrentUser;
 
   /**
-   * Unique ID for tracing the request/execution across logs.
+   * A unique UUID string generated for the current execution.
+   * WHY: Serves as the primary correlation ID for distributed tracing and log aggregation.
    */
   requestId?: string;
 
   /**
-   * Helper for persisting progress of long-running cron jobs.
+   * Object to track and resume long-running background processes.
+   * WHY: Ensures that cron jobs don't re-process data in case of failures or restarts.
    */
   cronJobCheckpoint?: CronJobCheckpoint;
 };

@@ -5,36 +5,45 @@
  */
 
 // Application imports
-import config from '@config/configuration'; // Global config.
-import { createMemoryDatabase } from '@framework/dependencies/memory'; // Redis wrapper.
-import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Kafka interface.
-import { Context } from '@framework/interfaces/context'; // App context.
-import { createPublisher } from '@framework/kafka/consumer'; // Kafka publisher factory.
-import { createDependencies } from '@shared/dependencies'; // Domain dependencies.
+import config from '@config/configuration'; // Global orchestration configuration for ports, timeouts, and multi-tenant namespaces.
+import { createMemoryDatabase } from '@framework/dependencies/memory'; // Factory for initializing Redis-backed shared state stores.
+import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Interface defining the contract for high-volume message streaming.
+import { Context } from '@framework/interfaces/context'; // Universal container for cross-cutting concerns (DB, Logger, Sentry).
+import { createPublisher } from '@framework/kafka/consumer'; // Orchestrator for establishing secure Kafka producer connections.
+import { createDependencies } from '@shared/dependencies'; // Loader for business-logic-specific dependencies and repositories.
 
 // Module imports
-import { captureException, flushErrors } from '@framework/dependencies/error-reporter'; // Sentry.
-import { getHealthStatus } from '@framework/rest/health-check'; // Health check handler.
-import { rateLimiter } from '@framework/rest/middlewares/rate-limit'; // Custom rate limiter.
-import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
-import { serve, ServerType } from '@hono/node-server'; // Node.js adapter for Hono.
-import { glob } from 'glob'; // File globbing.
-import { Hono, Context as RequestContext } from 'hono'; // Core Hono.
-import { bodyLimit } from 'hono/body-limit'; // Middleware: Body size.
-import { compress } from 'hono/compress'; // Middleware: Gzip/Brotli.
-import { cors } from 'hono/cors'; // Middleware: CORS.
-import { createFactory } from 'hono/factory'; // Hono factory for typing.
-import { HTTPException } from 'hono/http-exception'; // Error types.
-import { requestId } from 'hono/request-id'; // Middleware: Request ID.
-import { secureHeaders } from 'hono/secure-headers'; // Middleware: Security headers.
-import { timeout } from 'hono/timeout'; // Middleware: Timeout.
-import { trimTrailingSlash } from 'hono/trailing-slash'; // Middleware: URL normalization.
-import { createClient, RedisClientType } from 'redis'; // Redis client.
+import { captureException, flushErrors } from '@framework/dependencies/error-reporter'; // Sentry SDK integration for distributed crash reporting.
+import { maskData } from '@framework/helpers/mask-data'; // Cryptographic masking helper for PII protection in system logs.
+import { getHealthStatus } from '@framework/rest/health-check'; // Handler for Kubernetes-compatible shallow liveness probes.
+import { rateLimiter } from '@framework/rest/middlewares/rate-limit'; // Security middleware for distributed DDoS and abuse protection.
+import { serve, ServerType } from '@hono/node-server'; // High-performance Node.js runtime adapter for the Hono framework.
+import { glob } from 'glob'; // Pattern matching engine for dynamic route discovery.
+import { Hono, Context as RequestContext } from 'hono'; // Ultrafast HTTP framework optimized for Edgeweight and Webhooks.
+import { bodyLimit } from 'hono/body-limit'; // Middleware to prevent resource exhaustion via large request payloads.
+import { compress } from 'hono/compress'; // Middleware for Gzip/Brotli response optimization.
+import { cors } from 'hono/cors'; // Cross-Origin Resource Sharing validator for multi-origin gateway access.
+import { createFactory } from 'hono/factory'; // Helper for maintaining strict type safety across complex middleware chains.
+import { HTTPException } from 'hono/http-exception'; // Standardized HTTP error primitives for structured REST responses.
+import { requestId } from 'hono/request-id'; // Middleware to inject unique correlation IDs for end-to-end traceability.
+import { secureHeaders } from 'hono/secure-headers'; // collection of hardening headers (CSP, HSTS) for web security compliance.
+import { timeout } from 'hono/timeout'; // Critical middleware to prevent request stalling and connection pool saturation.
+import { trimTrailingSlash } from 'hono/trailing-slash'; // URL normalizer to prevent SEO and caching fragmentation.
+import { createClient, RedisClientType } from 'redis'; // Native Redis client for high-throughput state synchronization.
 
 /**
- * @class RestServer
- * @description High-performance REST server built on Hono.js.
- * Engineered for mission-critical webhook reception where low latency and high availability are paramount.
+ * RestServer
+ *
+ * The primary entry point for the RESTful API Gateway.
+ *
+ * HOW IT WORKS:
+ * 1. Orchestrates the Hono.js application lifecycle.
+ * 2. Manages shared infrastructure like the Kafka Producer and Redis rate limiters.
+ * 3. Dynamically loads routes from the file system to enable modular domain separation.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Encapsulation:** By wrapping Hono in a class, we can easily manage singleton dependencies (publisher, database) across the entire gateway.
+ * 2. **Performance:** Hono was selected for its ultra-low latency specifically for high-throughput webhook processing.
  */
 class RestServer {
   private readonly context: Context;
@@ -44,18 +53,14 @@ class RestServer {
   private rateLimitClient?: RedisClientType;
 
   /**
-   * Initializes the Hono application with a strict middleware pipeline.
-   * @param context The global application context.
-   * @param publisher Kafka publisher for event streaming.
+   * constructor
+   * WHY: Bootstraps the server with necessary external dependencies.
    */
   constructor(context: Context, publisher: IKafkaConsumer) {
     this.context = context;
     this.publisher = publisher;
 
-    /**
-     * Hono is used for its extreme performance and small overhead,
-     * which is ideal for high-throughput webhook endpoints.
-     */
+    // WHY: Hono provides a developer-friendly API similar to Express but with significantly better performance.
     this.app = new Hono();
 
     this.setupMiddlewares();
@@ -63,46 +68,48 @@ class RestServer {
   }
 
   /**
-   * Configures the global middleware stack.
-   * The order is optimized for security and performance.
+   * setupMiddlewares
+   *
+   * Configures the global request processing pipeline.
+   *
+   * WHY THE ORDER MATTERS:
+   * 1. **Traceability (requestId):** Must be first so ALL subsequent logs/errors have a correlation ID.
+   * 2. **Compression:** Should be early to ensure maximum payload optimization for both success and error responses.
+   * 3. **Security (secureHeaders):** Must wrap the handlers to ensure defensive headers are always present.
+   * 4. **Logging:** Wrapped around the logic to accurately measure execution duration.
    */
-  private setupMiddlewares() {
-    // 1. Traceability: Assign a unique ID to every request first.
-    // This ID follows the request through logs, Sentry, and downstream Kafka messages.
+  private setupMiddlewares(): void {
+    // correlation-id generation for distributed tracing.
     this.app.use('*', requestId({ headerName: 'X-Request-ID' }));
 
-    // 2. Performance: Compress responses early in the chain to save bandwidth.
+    // Gzip/Brotli response compression.
     this.app.use('*', compress());
 
-    // 3. Security: Set hardening headers (HSTS, CSP, XSS protection, etc.) to prevent common web attacks.
+    // compliance hardening headers.
     this.app.use('*', secureHeaders());
 
-    // 4. Sanitization: Normalize URLs by removing trailing slashes for consistency.
+    // URL path normalization.
     this.app.use('*', trimTrailingSlash());
 
-    // 5. Resource Protection: Enforce strict body size limits.
-    // Webhooks payloads are typically small. Large bodies often indicate attacks or misconfiguration.
-    this.app.use('*', bodyLimit({ maxSize: 1024 * 1024 })); // Strict 1MB limit.
+    // protection against Buffer-overflow and DoS attacks via oversized payloads.
+    this.app.use('*', bodyLimit({ maxSize: 1024 * 1024 }));
 
-    // 6. Cross-Origin: Restricted to configured origins (important if accessed from browsers).
+    // Cross-Origin resource sharing management.
     this.app.use('*', cors({ origin: config.gateway.cors.origin }));
 
-    // 7. Reliability: Enforce request timeouts.
-    // Prevents slow handlers from tying up connections indefinitely.
+    // Strict request timeouts to prevent resource starvation.
     this.app.use('*', timeout(config.core.environment.timeout));
 
     /**
-     * 8. Observability: Structured logging middleware.
-     * Captures request details (method, path, status, duration, IP) for every call.
-     * Skips noiseless paths like health checks to keep logs clean.
+     * Logging Middleware
+     * HOW: Intercepts the request execution flow to record health metrics and payload metadata.
      */
     this.app.use('*', async (c: RequestContext, next) => {
-      // Skip logging for noiseless paths
+      // WHY: Optimize performance by skipping health-check chatter.
       if (c.req.path === '/favicon.ico' || c.req.path === '/healthz') {
         return await next();
       }
 
-      // Log detailed request data at debug level
       try {
         const body = await c.req.json().catch(() => ({}));
         this.context.logger.debug(
@@ -113,7 +120,7 @@ class RestServer {
           'Incoming REST Request Payload',
         );
       } catch {
-        // Ignore JSON parsing errors for debug logging
+        // Safe-guard against non-JSON or malformed payloads during debug logging.
       }
 
       const start = Date.now();
@@ -135,15 +142,27 @@ class RestServer {
   }
 
   /**
-   * Sets up fundamental infrastructure routes.
+   * setupBaseRoutes
+   * WHY: Registers infrastructure endpoints that don't belong to a specific business domain.
    */
-  private setupBaseRoutes() {
-    this.app.get('/healthz', (c) => getHealthStatus(c));
+  private setupBaseRoutes(): void {
+    this.app.get('/healthz', (c: RequestContext) => getHealthStatus(c));
   }
 
   /**
-   * Dynamically registers routes from the gateway's routes directory.
-   * Allows for a modular architecture where routes are defined in separate files.
+   * registerRoutes
+   *
+   * Dynamically bootstaps the REST routing table by discovering route definitions in the gateways folder.
+   *
+   * HOW IT WORKS:
+   * 1. Uses 'glob' to find all .ts files in the target gateway's routes directory.
+   * 2. Dynamically imports each route class and instantiates it with the current Context.
+   * 3. Pre-registers Avro schemas with the Kafka publisher to eliminate warm-up latency.
+   * 4. Injects both global Hono middlewares and domain-specific route middlewares.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Extensibility:** New routes can be added by simply creating a file, with no need to modify the core server logic.
+   * 2. **Performance (Schema Priming):** Registering schemas at startup ensures that the first API call to a webhook doesn't suffer from Registry RTT.
    */
   public async registerRoutes(): Promise<void> {
     const routes: Array<string> = await glob(`${process.cwd()}/gateways/${config.gateway.name}/routes/*.ts`);
@@ -154,15 +173,13 @@ class RestServer {
       const Route = await import(routePath);
       const route = new Route.default(this.context);
 
-      // Pre-register Avro schemas for Kafka streaming.
-      // This is an optimization: ensures schemas are cached in the registry on startup,
-      // avoiding latency spikes on the first request.
+      // WHY: Warming up the schema cache prevents latency spikes during initial events.
       await this.publisher.registerSchemas(route.useSchemas);
 
       const factory = createFactory();
       const middlewares: Array<ReturnType<typeof factory.createMiddleware>> = [];
 
-      // Inject route-specific middlewares via Hono's factory pattern.
+      // HOW: Map domain-specific middlewares into the Hono execution context.
       for (const middlewarePath of route.useMiddlewares) {
         const Middleware = await import(middlewarePath);
         middlewares.push(
@@ -172,7 +189,7 @@ class RestServer {
         );
       }
 
-      // Handler assembly: Middlewares -> Controller logic.
+      // Final handler assembly: Middleware Chain -> Controller logic.
       const handlers = factory.createHandlers(...(middlewares as [any]), async (c: RequestContext) => {
         return await route.handler(this.context, c);
       });
@@ -184,13 +201,24 @@ class RestServer {
   }
 
   /**
-   * Global Error Orchestration.
-   * Ensures zero-leakage of internal details in production while maintaining high observability.
+   * configureErrorHandling
+   *
+   * Centralized interceptor for all synchronous and asynchronous exceptions in the REST layer.
+   *
+   * HOW IT WORKS:
+   * 1. Categorizes error types (e.g., standard HTTPExceptions vs unknown crashes).
+   * 2. For unknown crashes, reports full context (headers, methods, path) to Sentry.
+   * 3. Returns a structured JSON error response to the client.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Security:** Masks internal stack traces in production to prevent information leakage.
+   * 2. **Traceability:** Returns an 'error_id' to the client, which can be used to immediately locate the crash in Sentry.
    */
   public configureErrorHandling(): void {
     this.app.onError((err, c) => {
       this.context.logger.error(err, 'Rest Server Exception');
 
+      // 4xx/5xx explicit Hono exceptions are returned directly.
       if (err instanceof HTTPException) {
         return c.json(
           {
@@ -201,7 +229,7 @@ class RestServer {
         );
       }
 
-      // Report unexpected errors to Sentry
+      // Unexpected failures are reported to the monitoring infra.
       const errorID = captureException(err, {
         transactionName: `REST Error: ${c.req.method} ${c.req.path}`,
         tags: {
@@ -210,11 +238,9 @@ class RestServer {
         },
         contexts: {
           'Execution Details': {
-            whatsHappening: "The REST gateway's global default HTTP error handler caught an exception that fell through the standard routing logic and webhooks validation.",
-            expectedOutcome:
-              'The incoming HTTP request should have been routed correctly, validated by middleware schemas, processed by the controller/domain logic, and successfully returned an HTTP 2xx response acknowledging the payload.',
-            possibleCauses:
-              '1. Malformed webhook payload causing parsing failure. 2. Unhandled domain exception during webhook processing. 3. Third-party provider sending unexpected data types. 4. Redis rate-limiter or cache failure.',
+            whatsHappening: "The REST gateway's global error handler caught an unhandled exception.",
+            expectedOutcome: 'The request should have been processed successfully by the specific domain handler.',
+            possibleCauses: '1. Null pointer reference. 2. Unchecked database error. 3. External API timeout.',
           },
         },
         extra: {
@@ -223,7 +249,6 @@ class RestServer {
         },
       });
 
-      // Return generic 500 to client
       return c.json(
         {
           error: 'Internal Server Error',
@@ -234,43 +259,44 @@ class RestServer {
       );
     });
 
+    // WHY: Standardizing 404 responses for centralized API consistency.
     this.app.notFound((c) => c.json({ error: 'Endpoint Not Found', code: 'NOT_FOUND' }, 404));
   }
 
   /**
-   * Starts the Hono server and initializes production-only infrastructure (Redis Rate Limiting).
+   * start
+   *
+   * Triggers the server bootstrap sequence.
+   *
+   * HOW IT WORKS:
+   * 1. In production, initializes a standalone Redis client specifically for the rate-limiting store.
+   * 2. Mounts the distributed rate-limiter middleware globally.
+   * 3. Binds the Hono application to the target Node.js port.
    */
   public async start(): Promise<ServerType> {
     const host = config.core.network.host;
     const port = config.core.network.port;
 
-    // Initialize distributed rate limiting for production.
     if (config.core.environment.isProd) {
-      this.rateLimitClient = createClient({
-        url: config.data.redis.rateLimit,
-      });
+      this.rateLimitClient = createClient({ url: config.data.redis.rateLimit });
 
       this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Error'));
 
       await this.rateLimitClient.connect();
       this.context.logger.info('Connected to Rate Limit Redis (REST)');
 
-      /**
-       * Apply distributed rate limit to all routes.
-       * Webhooks are prone to spikes (e.g. huge batch events); distributed limiting ensures
-       * the cluster is protected even if load balancing isn't perfectly even.
-       */
       this.app.use(
         '*',
         rateLimiter({
           windowMs: 15 * 60 * 1000,
-          max: 500, // Higher default limit for webhooks, adjustable per needs.
+          max: 500,
           client: this.rateLimitClient,
+          logger: this.context.logger,
         }),
       );
     }
 
-    // Start the node-server adapter
+    // WHY: Use a Promise wrapper to ensure we don't signal 'ready' until the port is successfully bound.
     this.server = await new Promise<ServerType>((resolve, reject) => {
       try {
         const server = serve({ fetch: this.app.fetch, port }, () => resolve(server));
@@ -285,8 +311,8 @@ class RestServer {
   }
 
   /**
-   * Implements a clean graceful shutdown sequence.
-   * Stops accepting new connections and closes Redis.
+   * stop
+   * WHY: Essential for zero-downtime rolling deploys. Closes connections gracefully and flushes state.
    */
   public async stop(): Promise<void> {
     this.context.logger.info('Stopping REST server...');
@@ -316,8 +342,19 @@ class RestServer {
 }
 
 /**
- * REST Server Factory.
- * Manages the full lifecycle of the REST gateway and its dependencies.
+ * createRestServer
+ *
+ * MISSION-CRITICAL Factory function for REST orchestration.
+ *
+ * HOW IT WORKS:
+ * 1. Loads system-wide dependencies (Config, Logger).
+ * 2. Establishes core infrastructure connections (Database, Redis, Kafka).
+ * 3. Instantiates the RestServer and pre-registers dynamic routes.
+ * 4. Configures OS and Process handlers for graceful shutdown (SIGINT/SIGTERM/Health check hooks).
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Coordinated Startup:** Ensures that the publisher and database are online before the server begins listening for requests.
+ * 2. **Resilience:** Centralizes the cleanup logic to guarantee that database and messaging connections are never left orphaned.
  */
 export const createRestServer = async (context: Context): Promise<RestServer> => {
   const deps = createDependencies(context);
@@ -325,7 +362,7 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
 
   context.logger.info('All system dependencies loaded successfully');
 
-  // Infrastructure setup: DB, Redis, Kafka
+  // Infrastructure initialization.
   await context.database?.connect();
 
   const memoryDatabase = createMemoryDatabase(context, config.data.redis.webhooks);
@@ -344,19 +381,18 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
   let isShuttingDown = false;
 
   /**
-   * MISSION CRITICAL: Graceful Shutdown handler.
-   * Ensures that when the pod is killed (SIGINT/SIGTERM), we finish processing current requests
-   * and close connections cleanly.
+   * gracefulShutdown
+   * HOW: coordinated termination of the server and all its infrastructure clients.
    */
   const gracefulShutdown = async (signal: string) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
 
-    context.logger.info(`Received ${signal}. Draining REST server...`);
+    context.logger.info(`Received ${signal}. Draining REST gateway...`);
 
-    // Guard against hanging processes
+    // Safety Timeout: Prevent the process from hanging if connections fail to close.
     const forceExit = setTimeout(() => {
-      context.logger.error('Shutdown timed out, forcing exit');
+      context.logger.error('Graceful shutdown stalled; forcing hard exit.');
       process.exit(1);
     }, 10000);
 
@@ -366,13 +402,13 @@ export const createRestServer = async (context: Context): Promise<RestServer> =>
       await memoryDatabase.disconnect();
       await context.database?.disconnect();
       await deps.close();
-      await flushErrors(); // Ensure Sentry errors are sent
+      await flushErrors();
 
       clearTimeout(forceExit);
-      context.logger.info('REST server shutdown complete');
+      context.logger.info('REST gateway shutdown sequence complete.');
       process.exit(0);
     } catch (error) {
-      context.logger.error(error, 'Error during Rest server shutdown');
+      context.logger.error(error, 'Catastrophic error during REST gateway shutdown');
       process.exit(1);
     }
   };

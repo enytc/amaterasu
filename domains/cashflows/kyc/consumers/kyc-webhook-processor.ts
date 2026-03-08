@@ -1,25 +1,25 @@
 // Application imports
-import { kycWebhookSchema } from '@domains/cashflows/kyc/schemas';
-import { kycWebhookTopic } from '@domains/cashflows/kyc/topics';
-import { ConsumerPayload, IConsumer } from '@framework/interfaces/consumer';
-import { Context } from '@framework/interfaces/context';
-import { KYCStatus } from '@prisma/client';
+import { kycWebhookSchema } from '@domains/cashflows/kyc/schemas'; // WHY: Maintains schema consistency for Kafka deserialization.
+import { kycWebhookTopic } from '@domains/cashflows/kyc/topics'; // WHY: Source topic for verified identity events.
+import { ConsumerPayload, IConsumer } from '@framework/interfaces/consumer'; // Consumer contracts.
+import { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { KYCStatus } from '@prisma/client'; // WHY: Database types for strict state transitions.
 
 /**
- * KYCWebhookProcessorConsumer Class
+ * KYCWebhookProcessorConsumer
+ *
+ * Final stage of the asynchronous KYC pipeline. Responsible for reconciling external provider events with internal user state.
  *
  * HOW IT WORKS:
- * 1. Consumes KYC webhook events from the 'cashflows.kyc.webhook' Kafka topic.
- * 2. Extracts the user ID from 'vendor_data' and the status from the payload.
- * 3. Maps the incoming status to the internal KYCStatus enum.
- * 4. Updates the 'KYCs' model with the new status and session ID.
- * 5. Updates the 'isApproved' property in the 'Users' model if the status is APPROVED.
- * 6. Publishes an 'ONBOARDING_STATUS_CHANGED' event for real-time updates.
+ * 1. Consumes 'verified' identity events from Kafka.
+ * 2. Maps the provider-specific status string to the internal 'KYCStatus' enum.
+ * 3. Executes an atomic transaction to update the user's KYC record and overall approval flag.
+ * 4. Publishes a real-time event to the frontend via PubSub after a safety delay.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Idempotency:** The consumer can safely re-process the same message without side effects.
- * 2. **Resilience:** If the database or pubsub is down, Kafka will retry the message later.
- * 3. **Real-time Feedback:** Immediately notifies the user via GraphQL subscriptions when their status changes.
+ * **Atomicity:** It is critical that 'Users.isApproved' remains in sync with the 'KYCs' record to prevent fraudulent fund movements.
+ * **Eventual Consistency:** The 5s delay before PubSub publishing ensures that database replicas have synchronized, preventing "ghost" data in the UI.
+ * **Fault Tolerance:** If a webhook is processed but the user update fails, Kafka will retry, ensuring identity state is never lost.
  */
 export default class KYCWebhookProcessorConsumer implements IConsumer {
   /**
@@ -38,26 +38,30 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
   public readonly useSchemas: Array<string> = [kycWebhookSchema];
 
   /**
-   * Processes the KYC webhook message.
+   * processMessage
    *
-   * @param context Application context.
-   * @param payload Message payload and metadata.
+   * HOW IT WORKS:
+   * 1. Extracts the 'userId' from 'vendor_data' (standard field for Didit events).
+   * 2. Maps the string status to our internal state machine.
+   * 3. Performs cross-table updates (KYCs and Users) in a single transaction.
+   * 4. Triggers real-time UI updates.
    */
   public async processMessage(context: Context, payload: ConsumerPayload) {
+    // 1. Payload decomposition.
     const { status, vendor_data: userId, session_id: sessionId } = payload.payload;
 
     context.logger.info({ userId, status, sessionId }, 'Processing KYC webhook event');
 
-    // 1. Ensure the user ID is present in the vendor_data field.
     if (!userId) {
+      // WHY: Fatal error as we cannot map the identity event to a system user.
       context.logger.error({ sessionId }, 'User ID (vendor_data) missing in KYC webhook, ignoring message');
       return {};
     }
 
-    // 2. Initialize the Prisma client from the database dependency in the context.
     const prisma = context.database!.getClient();
 
-    // 3. Map the incoming status string to the internal KYCStatus enum.
+    // 2. Status Mapping.
+    // WHY: Decouples internal logic from external provider terminology.
     const kycStatusMap: Record<string, KYCStatus> = {
       'Not Started': KYCStatus.NOT_STARTED,
       'In Progress': KYCStatus.IN_PROGRESS,
@@ -71,13 +75,12 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
     };
 
     const kycStatus = kycStatusMap[status] || KYCStatus.NOT_STARTED;
-
-    // 4. Determine if the user should be marked as approved.
     const isApproved = kycStatus === KYCStatus.APPROVED;
 
-    // 5. Update the KYC record and User record in a transaction to ensure atomicity.
+    // 3. Atomic State Reconciliation.
+    // WHY: Use $transaction to avoid race conditions where a user could be verified but not 'approved' for transactions.
     await prisma.$transaction([
-      // Update or create the KYC record.
+      // HOW: Upsert ensures that even if our local record creation failed initially, the webhook will fix it.
       prisma.kYCs.upsert({
         where: { userId },
         create: {
@@ -90,18 +93,18 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
           kycStatus,
         },
       }),
-      // Update the user's approval status.
+      // HOW: Promotes the user to 'approved' status, unlocking financial gateway access.
       prisma.users.update({
         where: { id: userId },
         data: { isApproved },
       }),
     ]);
 
-    // 5. Notify the system and frontend via PubSub.
-    // WHY: We add a 5-second delay to ensure all database transactions are fully committed
-    // and replicated across all instances before the frontend receives the update signal.
+    // 4. UI Synchronization.
+    // WHY: 5-second sleep compensates for database read-replica lag and allows background jobs to finish.
     await new Promise((resolve) => setTimeout(resolve, 5000));
 
+    // HOW: Emits a system event that the GraphQL Gateway picks up to push UI updates.
     await context.pubSub?.publish('ONBOARDING_STATUS_CHANGED', {
       onboardingStatusChanged: { userId, approved: isApproved },
     });

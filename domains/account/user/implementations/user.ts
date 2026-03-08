@@ -1,17 +1,18 @@
-import { CompleteOnboardingInput, completeOnboardingValidation } from '@domains/account/user/validations/complete-onboarding';
-import { DisplayNameValidation } from '@domains/account/user/validations/display-name';
-import { LoginOrSingupValidation } from '@domains/account/user/validations/login-or-signup';
-import { UpdateUserDataValidation } from '@domains/account/user/validations/update-user-data';
-import { validateInput, ValidatorMode } from '@framework/dependencies/validator';
-import { getJWTMetadata, signJWS } from '@framework/helpers/jws';
-import { maskData } from '@framework/helpers/mask-data';
-import type { Context } from '@framework/interfaces/context';
-import { Implementation, ImplementationMode } from '@framework/interfaces/implementation';
-import { Country, Currency, DocumentType, Locale, Platform, PrismaClient, Users } from '@prisma/client';
-import { AppleAuthMode, verifyAppleIdentityToken } from '@shared/helpers/apple-auth';
-import { parseBirthDate } from '@shared/helpers/date';
-import { cleanDocument } from '@shared/helpers/document';
-import { DateTime } from 'luxon';
+// Application imports
+import { CompleteOnboardingInput, completeOnboardingValidation } from '@domains/account/user/validations/complete-onboarding'; // Onboarding payload validation.
+import { DisplayNameValidation } from '@domains/account/user/validations/display-name'; // User profile display name validation.
+import { LoginOrSingupValidation } from '@domains/account/user/validations/login-or-signup'; // Auth flow validation.
+import { UpdateUserDataValidation } from '@domains/account/user/validations/update-user-data'; // Profile update validation.
+import { validateInput, ValidatorMode } from '@framework/dependencies/validator'; // WHY: Centralized validation engine to ensure data integrity.
+import { getJWTMetadata, signJWS } from '@framework/helpers/jws'; // WHY: Security: Handles cryptographic token issuance and metadata extraction.
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Security: Prevents PII leaks in logs.
+import type { Context } from '@framework/interfaces/context'; // Type for the universal dependency container.
+import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base classes for domain logic encapsulation.
+import { Country, Currency, DocumentType, Locale, Platform, PrismaClient, Users } from '@prisma/client'; // WHY: Database types for strict relational integrity.
+import { AppleAuthMode, verifyAppleIdentityToken } from '@shared/helpers/apple-auth'; // WHY: Security: Verified Apple ID integration.
+import { parseBirthDate } from '@shared/helpers/date'; // WHY: I18n: Handles varying date formats across locales.
+import { cleanDocument } from '@shared/helpers/document'; // WHY: Sanitization: Standardizes document numbers (removes symbols/spaces).
+import { DateTime } from 'luxon'; // WHY: Industry-standard immutable date-time manipulation.
 
 //
 //
@@ -88,19 +89,48 @@ export type CompleteOnboardingResponse = {
   success: boolean;
 };
 
+/**
+ * UserImplementation
+ *
+ * Primary handler for identity related operations within the Amaterasu ecosystem.
+ *
+ * HOW IT WORKS:
+ * Extends the base 'Implementation' to access system context and standardizes logic for
+ * authentication, profile management, and session lifecycle.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Centralized Identity:** Consolidating auth logic (Apple, JWS) ensure security policies are applied consistently.
+ * **Modular State:** Uses the request-scoped context to identify the 'currentUser', making it cloud-native and stateless.
+ */
 export class UserImplementation extends Implementation<Context> {
-  private prisma: PrismaClient;
+  private prisma: PrismaClient; // WHY: Typed database client for safe relational operations.
 
+  /**
+   * constructor
+   * HOW: Injects the context and initializes the database client.
+   */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
     this.prisma = this.context.database!.getClient();
   }
 
+  /**
+   * getCurrentUser
+   *
+   * Retrieves the full user record for the currently authenticated session.
+   *
+   * HOW IT WORKS:
+   * 1. Extracts 'userId' from the security context.
+   * 2. Performs a primary-key lookup in the 'users' table.
+   *
+   * WHY: Essential for populating UI state and verifying account status during API calls.
+   */
   async getCurrentUser(): Promise<Users | null> {
     const id = this.context.currentUser?.id;
 
     if (!id) {
+      // WHY: Soft failure if the endpoint is public but requested without a token.
       return null;
     }
 
@@ -111,7 +141,22 @@ export class UserImplementation extends Implementation<Context> {
     });
   }
 
+  /**
+   * updateUserData
+   *
+   * Updates core user profile attributes with strict validation.
+   *
+   * HOW IT WORKS:
+   * 1. Validates the incoming payload against 'UpdateUserDataValidation'.
+   * 2. Normalizes the document number and birth date formatting.
+   * 3. Persists the changes to the 'users' table using the unique ID from context.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Data Sanitization:** Cleans document numbers to avoid formatting mismatches between providers.
+   * **I18n Awareness:** Birth date parsing is localized to ensure correct date interpretation for global users.
+   */
   async updateUserData(params: UpdateUserDataRequest): Promise<UpdateUserDataResponse> {
+    // WHY: Logs masked params to assist debugging without exposing PII.
     this.context.logger.debug({ params: maskData(params) }, 'Updating user data parameters');
 
     const validatedParams = (await validateInput(ValidatorMode.GraphQL, UpdateUserDataValidation, params)) as UpdateUserDataRequest;
@@ -121,9 +166,11 @@ export class UserImplementation extends Implementation<Context> {
     const id = this.context.currentUser?.id;
 
     if (!id) {
+      // WHY: Defensive check as this operation requires an active session.
       throw new Error('User not found in context');
     }
 
+    // HOW: Standardizes birth date to a JS Date object for Prisma.
     const dateOfBirth = parseBirthDate(validatedParams.dateOfBirth, validatedParams.locale as Locale).toJSDate();
 
     await this.prisma.users.update({
@@ -133,6 +180,7 @@ export class UserImplementation extends Implementation<Context> {
       data: {
         fullName: validatedParams.fullName,
         displayName: validatedParams.displayName,
+        // HOW: Removes spaces/dots/dashes to ensure uniform document storage.
         documentNumber: cleanDocument(validatedParams.documentNumber),
         documentType: validatedParams.documentType as DocumentType,
         country: validatedParams.country as Country,
@@ -147,6 +195,23 @@ export class UserImplementation extends Implementation<Context> {
     };
   }
 
+  /**
+   * completeOnboarding
+   *
+   * Executes the holistic transition of a new user into an active, onboarded state.
+   *
+   * HOW IT WORKS:
+   * 1. Validates the multi-part payload (Profile, Device, Location, Identity).
+   * 2. Wraps all operations in a database transaction ($transaction).
+   * 3. Sequentially updates the user record, registers the hardware device, persists the home address,
+   *    and records the signed legal agreements.
+   * 4. Sets 'isOnboarded' to true upon successful completion.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Atomicity:** Onboarding is a complex state machine. Using a transaction ensures that the user doesn't
+   * end up in a "partial" state (e.g., identity verified but address missing) which would block financial operations.
+   * **Workflow Orchestration:** Replicates logic from other domains (KYC, Device) to provide a single, unified entry point for the UX.
+   */
   async completeOnboarding(params: CompleteOnboardingRequest): Promise<CompleteOnboardingResponse> {
     this.context.logger.debug({ params: maskData(params) }, 'complete onboarding method executed');
 
@@ -157,16 +222,15 @@ export class UserImplementation extends Implementation<Context> {
     const id = this.context.currentUser?.id;
 
     if (!id) {
+      // WHY: Safety fallback: onboarding requires a tentative user record created during signup.
       this.context.logger.error('Attempted to complete onboarding without an authenticated user');
       throw new Error('User authentication is required for onboarding');
     }
 
-    // WHY: We use a transaction to ensure all onboarding steps are completed atomically.
-    // If any step fails (e.g., profile update, device registration, address creation, or KYC agreement),
-    // the entire operation is rolled back to maintain data consistency.
+    // WHY: Holistic rollback on any failure prevents data corruption in our relational model.
     await this.prisma.$transaction(async (tx) => {
       // 1. Update User Profile
-      // Replicates updateUserData logic but using the transaction client.
+      // HOW: Normalizes demographics and sets the operational flag 'isOnboarded'.
       const dateOfBirth = parseBirthDate(validatedParams.profile.dateOfBirth, validatedParams.profile.locale as Locale).toJSDate();
 
       await tx.users.update({
@@ -185,7 +249,7 @@ export class UserImplementation extends Implementation<Context> {
       });
 
       // 2. Register Device
-      // Replicates DeviceImplementation.registerDevice logic.
+      // HOW: Links the user's current hardware for MFA and secure messaging.
       await tx.devices.upsert({
         where: {
           deviceId_userId: {
@@ -206,7 +270,7 @@ export class UserImplementation extends Implementation<Context> {
       });
 
       // 3. Create or Update Address
-      // Persists the location details provided during onboarding.
+      // WHY: Required for regulatory compliance (AML/KYC) and geographic risk assessment.
       await tx.addresses.upsert({
         where: { userId: id },
         update: {},
@@ -225,7 +289,7 @@ export class UserImplementation extends Implementation<Context> {
       });
 
       // 4. Save Signed Agreement
-      // Replicates KYCImplementation.saveSignedAgreement logic.
+      // WHY: Compliance requirement to store proof of acceptance of Terms of Service.
       await tx.kYCs.update({
         where: { userId: id },
         data: {
@@ -266,6 +330,21 @@ export class UserImplementation extends Implementation<Context> {
     };
   }
 
+  /**
+   * loginOrsignup
+   *
+   * Unified entry point for user authentication via third-party providers.
+   *
+   * HOW IT WORKS:
+   * 1. Validates input schema.
+   * 2. Verifies the Apple identity token cryptographically.
+   * 3. Upserts the user record in the database based on the 'providerUserId'.
+   * 4. Issues a signed JWS token containing the user identity and roles.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Secure External Auth:** Outsourcing core password management to Apple (ID Token) reduces our attack surface.
+   * **Atomic Upsert:** Prevents race conditions during simultaneous logins and simplifies the signup/login UX.
+   */
   async loginOrsignup(params: LoginOrSignupRequest): Promise<LoginOrSignupResponse> {
     this.context.logger.debug({ params: maskData(params) }, 'Login or signup parameters');
 
@@ -273,10 +352,12 @@ export class UserImplementation extends Implementation<Context> {
 
     this.context.logger.debug('Params validated, ready to check apple auth');
 
+    // WHY: Cryptographic proof of identity from the hardware provider.
     await verifyAppleIdentityToken(AppleAuthMode.GraphQL, validatedParams.identityToken, this.context.config.providers.appStore.bundleId, this.context.logger);
 
     this.context.logger.debug('Apple auth validated, ready to check user');
 
+    // HOW: Standardizes user creation/retrieval for a seamless 'start' experience.
     const user = await this.prisma.users.upsert({
       where: { providerUserId: validatedParams.providerUserId },
       update: {
@@ -294,6 +375,7 @@ export class UserImplementation extends Implementation<Context> {
 
     this.context.logger.debug({ user }, 'User found or created, ready to generate token');
 
+    // HOW: Encapsulates the user's authority for subsequent stateless requests.
     const token = await signJWS({
       sub: user.id,
       role: user.role,
@@ -304,6 +386,20 @@ export class UserImplementation extends Implementation<Context> {
     };
   }
 
+  /**
+   * logout
+   *
+   * Terminates the user's session by blacklisting their active token.
+   *
+   * HOW IT WORKS:
+   * 1. Extracts the JWS from context.
+   * 2. Retrieves the unique 'jti' (JWT ID) and expiration from the token.
+   * 3. Stores the 'jti' in the Redis-based memory database until its natural expiry.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **Stateful Revocation:** JWS is natively stateless. To support immediate logout, we must track revoked IDs.
+   * **Memory Efficiency:** Using TTLs in Redis ensures the blacklist doesn't grow indefinitely.
+   */
   async logout(): Promise<LogoutResponse> {
     this.context.logger.debug('logout method executed');
 
@@ -314,6 +410,7 @@ export class UserImplementation extends Implementation<Context> {
 
       const metadata = getJWTMetadata(token);
 
+      // WHY: Only tokens with a unique identifier and expiry can be blacklisted.
       if (metadata?.jti && metadata?.exp) {
         const exists = await this.context.memoryDatabase!.exists(metadata.jti);
 
@@ -321,6 +418,7 @@ export class UserImplementation extends Implementation<Context> {
           const now = DateTime.now().toUnixInteger();
           const expirationInSeconds = metadata.exp - now;
 
+          // HOW: Sets a hardware-backed lock in Redis to invalidate the token ecosytem-wide.
           await this.context.memoryDatabase!.createHashSet(metadata.jti, { user: this.context.currentUser?.id || '' }, expirationInSeconds);
         }
       }

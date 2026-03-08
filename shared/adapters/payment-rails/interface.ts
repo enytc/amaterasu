@@ -1,23 +1,22 @@
 /**
- * IPaymentRailsProvider Interface
+ * IPaymentRailsProvider
  *
- * Defines the contract for KYC (Know Your Customer) data management within the Payment Rails ecosystem.
- * This abstraction allows the system to support multiple providers (e.g., Bridge, Sumsub, Onfido).
+ * Abstract contract for managing KYC/Onboarding lifecycles within payment ecosystems.
+ *
+ * WHY:
+ * 1. **Compliance Agility:** Allows switching between banking/KYC providers (e.g., Bridge) without modifying business domains.
+ * 2. **Type Safety:** Ensures all payment-related onboarding flows handle IDs and URLs consistently.
  */
 export interface IPaymentRailsProvider {
   /**
-   * Requests KYC data for a user.
-   *
-   * @param options Parameters for the KYC request.
-   * @returns A promise resolving to the KYC data response.
+   * requestKYCData
+   * HOW: Submits a verification request to the provider and retrieves the current onboarding state.
    */
   requestKYCData(options: RequestKYCDataOptions): Promise<KYCDataResponse>;
 
   /**
-   * Requests a Terms of Service link from the provider.
-   *
-   * @param options Parameters for the ToS link request.
-   * @returns A promise resolving to the ToS link response.
+   * requestTosLink
+   * HOW: Generates a temporary, secure URL for the user to sign the provider's Terms of Service.
    */
   requestTosLink(options: RequestTosLinkOptions): Promise<TosLinkResponse>;
 }

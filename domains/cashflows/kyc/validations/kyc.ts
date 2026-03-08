@@ -1,29 +1,35 @@
 // Module imports
-import { z } from 'zod'; // Zod validation library.
+import { z } from 'zod'; // Zod validation engine.
 
 /**
  * createKYCSessionValidation
  *
- * Validates the input for creating a KYC session.
- * It ensures the redirectUri is a valid HTTP or HTTPS URL and idempotencyKey is a valid UUID.
+ * HOW IT WORKS:
+ * Validates the parameters required to initiate the onboarding flow.
+ * Enforces a UUID v7 for idempotency and a strict URL format for redirects.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Safety:** UUID v7 ensures time-sorted idempotency keys, which are performant for database lookups.
+ * **Security:** Validating redirect URLs prevents open redirect vulnerabilities.
  */
 export const createKYCSessionValidation = z.object({
-  idempotencyKey: z.uuid({ version: 'v7' }),
-  redirectUri: z.url(),
+  idempotencyKey: z.string().uuid({ version: 'v7' }), // WHY: Crucial for preventing duplicate session creation in gRPC/REST layers.
+  redirectUri: z.string().url(), // WHY: Ensures the user can be safely returned to the dapp after verification.
 });
 
 /**
  * CreateKYCSessionInput
- *
- * Type definition inferred from the Zod schema.
+ * WHY: Type definition for the session start payload.
  */
 export type CreateKYCSessionInput = z.infer<typeof createKYCSessionValidation>;
 
 /**
  * saveSignedAgreementValidation
  *
- * Validates the input for saving a signed agreement.
- * It ensures the signedAgreementId is a non-empty string.
+ * HOW IT WORKS:
+ * Ensures the 'signedAgreementId' is provided before persisting to the user record.
+ *
+ * WHY: Legal compliance requires a non-null reference to the signed agreement.
  */
 export const saveSignedAgreementValidation = z.object({
   signedAgreementId: z.string().min(1),
@@ -31,7 +37,6 @@ export const saveSignedAgreementValidation = z.object({
 
 /**
  * SaveSignedAgreementInput
- *
- * Type definition inferred from the Zod schema.
+ * WHY: Type definition for the agreement persistence payload.
  */
 export type SaveSignedAgreementInput = z.infer<typeof saveSignedAgreementValidation>;

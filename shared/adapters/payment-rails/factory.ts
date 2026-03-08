@@ -1,23 +1,20 @@
 // Application imports
 import { Context } from '@framework/interfaces/context'; // Application context for configuration access.
-import { BridgePaymentRailsProvider } from '@shared/providers/bridge/payment-rails'; // Bridge implementation of the provider.
 import { IPaymentRailsProvider } from '@shared/adapters/payment-rails/interface'; // Common interface for all providers.
+import { BridgePaymentRailsProvider } from '@shared/providers/bridge/payment-rails'; // Bridge implementation of the provider.
 
 /**
- * createPaymentRailsProvider Factory
+ * createPaymentRailsProvider
+ *
+ * Factory function for resolving the active Payment Rails (KYC) provider.
  *
  * HOW IT WORKS:
- * This factory is responsible for instantiating the correct Payment Rails provider based on the
- * 'PAYMENT_RAILS_PROVIDER' environment variable configuration.
+ * 1. Reads the configured provider identifier from the system context.
+ * 2. Instantiates the corresponding concrete implementation class.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Decoupling:** Keeps the core dependency injection logic clean and unaware of specific provider implementations.
- * 2. **Extensibility:** Makes it easy to add new providers (e.g., Sumsub, Onfido) by simply adding a new case here.
- * 3. **Centralization:** Provides a single point of truth for how Payment Rails providers are constructed.
- *
- * @param context The application context containing the global configuration.
- * @returns An instance of a class implementing the IPaymentRailsProvider interface.
- * @throws Error if the configured provider is not supported.
+ * 1. **Vendor Decoupling:** The domain layer remains completely unaware of which external API is actually being called.
+ * 2. **Maintainability:** New payment rails can be added with minimal friction by merely extending the factory and mapping.
  */
 export const createPaymentRailsProvider = (context: Context): IPaymentRailsProvider => {
   const providerType = context.config.providers.adapters.paymentRails;

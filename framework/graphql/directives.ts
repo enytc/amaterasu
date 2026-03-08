@@ -1,45 +1,56 @@
 // Application imports
-import { throwGraphQLError } from '@framework/helpers/throw-graphql-error'; // Helper for standardizing errors.
-import { IResolverContext } from '@framework/interfaces/graphql'; // Typed context for resolvers.
+import { throwGraphQLError } from '@framework/helpers/throw-graphql-error'; // Infrastructure helper to standardize GraphQL error formats across the gateway.
+import { IResolverContext } from '@framework/interfaces/graphql'; // Typed context interface specifically for GraphQL resolvers and transformers.
 
 // Module imports
-import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils'; // Tools for schema manipulation.
-import { defaultFieldResolver, GraphQLFieldConfig, GraphQLSchema } from 'graphql'; // Core GraphQL types.
+import { getDirective, MapperKind, mapSchema } from '@graphql-tools/utils'; // Essential utilities for programmatically traversing and modifying GraphQL schemas.
+import { defaultFieldResolver, GraphQLFieldConfig, GraphQLSchema } from 'graphql'; // Core GraphQL types for building and extending schema definitions.
 
 /**
- * Directive Transformer Factory
+ * createDirectiveTransformer
+ *
+ * A higher-order factory function to create schema transformers for custom directives.
  *
  * HOW IT WORKS:
- * Schema Directives in GraphQL tools (v8+) are implemented as schema transformers.
- * This factory function takes a schema, iterates over every field, and checks for a specific directive.
- * If found, it wraps the field's `resolve` function with a `validationFn`.
+ * 1. Takes the target 'directiveName' and a 'validationFn' as input.
+ * 2. Returns a transformation function that uses 'mapSchema' to walk through the entire schema.
+ * 3. Identifies fields tagged with the directive and wraps their 'resolve' function.
+ * 4. The wrapper runs the validation logic BEFORE executing the original business resolver.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Declarative Security:** Directives allow us to define auth requirements directly in the schema
- *    (SDL), keeping the API contract and security rules co-located (e.g., `@requiresAuth`).
- * 2. **Dry Code:** Resolvers don't need to manually call `checkAuth()`. The logic is injected automatically.
- * 3. **Separation of Concerns:** Authentication logic lives in the framework layer, while business logic
- *    lives in the resolvers.
+ * 1. **Cross-Cutting Concerns:** Directives are perfect for authentication and authorization as they allow rules to be declared at the schema level.
+ * 2. **Dryness:** Individual resolvers are kept "clean" of generic authorization checks, reducing boilerplate and risk of omission.
+ * 3. **Extensibility:** This factory pattern makes it trivial to add new directives (e.g., '@cache', '@deprecated', '@upper') using a consistent logic flow.
  *
- * @param directiveName - The name of the directive in the schema (e.g. 'requiresAuth').
- * @param validationFn - The logic to run before the resolver. Should throw if validation fails.
+ * @param directiveName - The literal name of the directive (without the '@').
+ * @param validationFn - The logic to execute; should throw a formatted GraphQL error on failure.
+ * @returns A schema transformer function compatible with 'makeExecutableSchema'.
  */
 function createDirectiveTransformer(directiveName: string, validationFn: (context: IResolverContext, directiveArgs: Record<string, any>) => void | Promise<void>) {
+  // WHY: We return a closure that takes the schema and returns a modified version of it.
   return (schema: GraphQLSchema): GraphQLSchema => {
+    // Map the schema to inject our custom logic.
     return mapSchema(schema, {
+      /**
+       * OBJECT_FIELD Mapper
+       *
+       * WHY: This mapper allows us to intercept every field definition on every object type (Query, Mutation, etc.).
+       */
       [MapperKind.OBJECT_FIELD]: (fieldConfig: GraphQLFieldConfig<any, any>) => {
-        // Check if the field has the directive
+        // Retrieve directive arguments if the directive exists on this specific field.
         const directive = getDirective(schema, fieldConfig, directiveName)?.[0];
 
+        // Guard: If the directive isn't present, return the original config unmodified.
         if (directive) {
-          // Capture the original resolver (or default if none exists)
+          // WHY: We must capture the existing resolver to call it after our validation.
           const { resolve = defaultFieldResolver } = fieldConfig;
 
-          // Wrap the resolver
+          // Replace the original resolver with our instrumented wrapper.
           fieldConfig.resolve = async function (source, args, context: IResolverContext, info) {
-            // Run the validation logic (Auth checks, RBAC, etc.)
+            // HOW: Execute the validation function provided to the factory.
             await validationFn(context, directive);
-            // If valid, proceed to the original resolver
+
+            // WHY: If validation passes (doesn't throw), proceed with the original business logic.
             return resolve(source, args, context, info);
           };
 
@@ -53,18 +64,22 @@ function createDirectiveTransformer(directiveName: string, validationFn: (contex
 /**
  * @requiresAuth Transformer
  *
- * Ensures that the request has a valid authenticated user context.
- * The `currentUser` object is populated by the `authenticate` middleware in the server setup.
+ * Enforces a strict authentication check on the tagged field.
+ *
+ * HOW: Checks the 'currentUser' property in the context, which is populated during the request lifecycle.
+ * WHY: This is our primary security guard. It ensures that only identified users can reach protected resolvers.
  */
-export const authDirectiveTransformer = createDirectiveTransformer('requiresAuth', (context) => {
+export const authDirectiveTransformer = createDirectiveTransformer('requiresAuth', (context: IResolverContext) => {
+  // Extract user context injected by the 'authenticate' middleware.
   const { currentUser } = context.context;
 
+  // Guard: Fail fast if no valid user ID is present in the session/token context.
   if (!currentUser?.id) {
     throwGraphQLError({
       message: 'You must be authenticated to access this resource',
       code: 'UNAUTHENTICATED',
       type: 'AUTHENTICATION_ERROR',
-      displayable: true,
+      displayable: true, // WHY: Informs the frontend that a login/refresh is required.
     });
   }
 });
@@ -72,15 +87,20 @@ export const authDirectiveTransformer = createDirectiveTransformer('requiresAuth
 /**
  * @requiresRole(role: Role) Transformer
  *
- * Implements Role-Based Access Control (RBAC).
- * Checks if the authenticated user's role matches the required role specified in the directive argument.
- * Implicitly requires authentication first.
+ * Enforces Role-Based Access Control (RBAC) at the field level.
+ *
+ * HOW: Compares the user's assigned role with the 'role' argument provided in the SDL.
+ * WHY: Enables granular access management for administrative or restricted operations (e.g., '@requiresRole(role: ADMIN)').
  */
-export const roleDirectiveTransformer = createDirectiveTransformer('requiresRole', (context, args) => {
+export const roleDirectiveTransformer = createDirectiveTransformer('requiresRole', (context: IResolverContext, args: Record<string, any>) => {
+  // Rely on the shared 'currentUser' context.
   const { currentUser } = context.context;
   const userRole = currentUser?.role;
 
-  // 1. Check Authentication
+  /**
+   * Step 1: Authentication Check.
+   * WHY: A role is meaningless without an identified user.
+   */
   if (!currentUser?.id || !userRole) {
     throwGraphQLError({
       message: 'You must be authenticated to access this resource',
@@ -90,15 +110,19 @@ export const roleDirectiveTransformer = createDirectiveTransformer('requiresRole
     });
   }
 
-  // 2. Check Authorization (Role)
+  /**
+   * Step 2: Role Comparison.
+   * HOW: We extract the 'role' argument from the 'args' object populated by 'getDirective'.
+   */
   const requiredRole = args['role'];
 
+  // Guard: Prevent access if the user's role does not match the directive's requirements.
   if (userRole !== requiredRole) {
     throwGraphQLError({
       message: 'You do not have permission to access this resource',
       code: 'FORBIDDEN',
       type: 'AUTHORIZATION_ERROR',
-      displayable: true,
+      displayable: true, // WHY: Provides clear feedback to the user about missing permissions.
     });
   }
 });

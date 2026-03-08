@@ -1,39 +1,36 @@
 // Application imports
-import { Context } from '@framework/interfaces/context';
-import { IKMSProvider } from '@shared/adapters/kms/interface';
-import { DopplerProvider } from '@shared/providers/doppler/kms';
-import { KMSMockProvider } from '@shared/providers/kms-mock/kms';
+import { Context } from '@framework/interfaces/context'; // Universal execution context.
+import { IKMSProvider } from '@shared/adapters/kms/interface'; // KMS provider contract.
+import { DopplerProvider } from '@shared/providers/doppler/kms'; // Concrete Doppler KMS implementation.
+import { KMSMockProvider } from '@shared/providers/kms-mock/kms'; // Mock provider for local/test environments.
 
 /**
- * createKMSProvider Factory
+ * createKMSProvider
+ *
+ * Factory function for resolving the active Key Management System (KMS) provider.
  *
  * HOW IT WORKS:
- * This factory is responsible for instantiating the correct KMS provider based on the
- * 'KMS_PROVIDER' environment variable configuration.
+ * 1. Checks the system configuration to identify the active KMS adapter (e.g., 'doppler').
+ * 2. Returns an instantiated instance of the specific provider class.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Decoupling:** Keeps the core dependency injection logic clean and unaware of specific provider implementations.
- * 2. **Extensibility:** Makes it easy to add new providers (e.g., AWS KMS, Google Cloud KMS) by simply adding a new case here.
- * 3. **Centralization:** Provides a single point of truth for how KMS providers are constructed.
- *
- * @param context The application context containing the global configuration.
- * @returns An instance of a class implementing the IKMSProvider interface.
- * @throws Error if the configured provider is not supported.
+ * 1. **Dependency Injection:** Centralizes the construction of the KMS, ensuring the rest of the app only sees the interface.
+ * 2. **Environment Parity:** Smoothly transitions between a Mock KMS for local/CI tests and a hardened Cloud KMS for production.
  */
 export const createKMSProvider = (context: Context): IKMSProvider => {
   const providerType = context.config.providers.adapters.kms;
 
   switch (providerType) {
     case 'doppler':
-      // Instantiate the Vault provider (production/default).
+      // WHY: Doppler is the preferred secret management platform for this ecosystem.
       return new DopplerProvider(context);
 
     case 'kms-mock':
-      // Instantiate the in-memory mock provider for testing or local development.
+      // WHY: Provides a zero-dependency fallback for local development or sandbox tests.
       return new KMSMockProvider(context);
 
     default:
-      // Fail fast if an invalid or unsupported provider is configured.
+      // FAIL-FAST: Ensures the system doesn't boot with an invalid security configuration.
       throw new Error(`Unsupported KMS provider: ${providerType}`);
   }
 };

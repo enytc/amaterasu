@@ -1,18 +1,17 @@
-import type { Context } from '@framework/interfaces/context'; // Application dependency container.
-import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation classes.
+import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation patterns.
 
 // Module imports
-import { PrismaClient, StrategyType, Vaults, VaultStrategyType } from '@prisma/client'; // Strategy profiles (e.g., STABILITY, WEALTH).
-import { DateTime } from 'luxon'; // Date and time utility for reliable calculations.
+import { PrismaClient, StrategyType, Vaults, VaultStrategyType } from '@prisma/client'; // WHY: Database types for strict portfolio state transitions.
+import { DateTime } from 'luxon'; // WHY: Industry-standard date utility for precise investment unlock calculations.
 
 /**
- * VaultCreationResponse Type
- *
- * Returned after the record is successfully created.
+ * VaultCreationResponse
+ * WHY: Canonical response for asynchronous vault initialization.
  */
 export type VaultCreationResponse = {
-  id: string; // The UUID of the created vault.
-  success: boolean; // True if the creation was successful.
+  id: string; // WHY: UUID of the new vault for frontend tracking.
+  success: boolean;
 };
 
 /**
@@ -26,37 +25,37 @@ export class VaultImplementation extends Implementation<Context> {
   private prisma: PrismaClient;
 
   /**
-   * Initializes the VaultImplementation.
+   * constructor
    *
-   * @param mode The execution mode (e.g., GraphQL).
-   * @param context The application context.
+   * HOW IT WORKS:
+   * Injects the application context and extracts the Prisma client for database access.
    */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
-    // Retrieve the Prisma client from the database dependency.
     this.prisma = this.context.database!.getClient();
   }
 
   /**
-   * Creates a vault record for a user.
+   * createVault
+   *
+   * Initializes a new investment vehicle for the user.
    *
    * HOW IT WORKS:
-   * 1. Resolves the internal strategy record from the database.
-   * 2. Calculates the investment lifecycle timestamps (startedAt and unlockAt).
-   * 3. Persists the new Vault record with the resolved strategy ID.
+   * 1. Maps the high-level 'VaultStrategyType' to the internal 'StrategyType'.
+   * 2. Resolves the master strategy configuration to ensure valid risk parameters.
+   * 3. Calculates the 'unlockAt' timestamp by adding the maturity period to the current UTC time.
+   * 4. Persists the record to the database.
    *
-   * @param userId The unique ID of the user.
-   * @param period The investment duration in years.
-   * @param strategy The business logic strategy (STABILITY or WEALTH).
-   * @returns The newly created Vault record.
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * **UTC Anchoring:** All financial lifecycle events use UTC to prevent regional daylight savings overlaps from prematurely unlocking funds.
+   * **Normalization:** Referencing 'strategyId' (master record) instead of hardcoding percentage splits in the vault record allows for dynamic portfolio rebalancing.
    */
   public async createVault(userId: string, period: number, strategy: VaultStrategyType): Promise<Vaults> {
     this.context.logger.debug({ userId, period, strategy }, 'Creating vault record...');
 
-    // 1. Resolve the internal strategy record from the strategies model.
-    // WHY: We keep a reference to a master strategy configuration for dynamic allocation updates.
-    // We use a mapping to ensure type safety between different domain enums without using 'any'.
+    // 1. Domain Mapping.
+    // WHY: Decouples the API/Gateway layer terminology from the internal database schema.
     const strategyMapping: Record<VaultStrategyType, StrategyType> = {
       [VaultStrategyType.STABILITY]: StrategyType.STABILITY,
       [VaultStrategyType.WEALTH]: StrategyType.WEALTH,
@@ -67,23 +66,22 @@ export class VaultImplementation extends Implementation<Context> {
     });
 
     if (!strategyRecord) {
+      // WHY: Fatal error as we cannot instantiate a vault without valid risk parameters.
       throw new Error(`Strategy ${strategy} not found in master configuration`);
     }
 
-    // 2. Calculate the investment lifecycle timestamps.
-    // Timestamps are anchored in UTC for global consistency across clusters.
+    // 2. Lifecycle Orchestration.
     const now = DateTime.now().toUTC();
     const startedAt = now.toJSDate();
     const unlockAt = now.plus({ years: period }).toJSDate();
 
     this.context.logger.info({ userId, strategy, period }, 'Persisting new vault to database...');
 
-    // 3. Create the new vault record.
-    // NOTE: walletId was removed as part of the domain consolidation.
+    // 3. Database Persistence.
     const vault = await this.prisma.vaults.create({
       data: {
         userId,
-        strategyId: strategyRecord.id,
+        strategyId: strategyRecord.id, // HOW: Links to the master rebalancing config.
         period,
         strategy,
         startedAt,
@@ -97,38 +95,34 @@ export class VaultImplementation extends Implementation<Context> {
   }
 
   /**
-   * Retrieves the investment vault details for the current authenticated user.
+   * getVaultDetails
+   *
+   * Retrieves the active investment profile for the authenticated user.
    *
    * HOW IT WORKS:
-   * 1. Identifies the user from the secure session context.
-   * 2. Queries the 'Vaults' table for the user's specific investment record.
-   * 3. Returns the vault object if found, otherwise null.
+   * 1. Resolves the user identity from the security context.
+   * 2. Scopes the database query to the current 'userId'.
    *
-   * @returns A promise resolving to the Vaults record or null.
+   * WHY: Essential for populating the 'My Vault' overview in the mobile app.
    */
   public async getVaultDetails(): Promise<Vaults | null> {
-    // Extract the authenticated user ID.
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
-      // If no user is logged in, we cannot retrieve vault details.
+      // WHY: Returns null for unauthenticated requests to prevent data leakage.
       return null;
     }
 
-    // Perform the database lookup.
-    // Each user currently has a primary investment vault defining their strategy.
     const vault = await this.prisma.vaults.findFirst({
       where: {
-        userId,
+        userId, // HOW: Critical ownership check to prevent IDOR.
       },
     });
 
     if (!vault) {
-      // If no vault record exists for this user, return null to signify no active strategy.
       return null;
     }
 
-    // Return the found vault object.
     return vault;
   }
 }

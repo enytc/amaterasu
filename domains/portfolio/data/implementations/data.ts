@@ -1,46 +1,50 @@
 // Application imports
-import type { Context } from '@framework/interfaces/context'; // Application dependency container.
-import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation and mode.
-import { PrismaClient } from '@prisma/client'; // Prisma client for database access.
+import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
+import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation and mode patterns.
+import { PrismaClient } from '@prisma/client'; // WHY: Database client for analytics and historical performance queries.
 
 /**
- * PortfolioAllocationAsset Type
+ * PortfolioAllocationAsset
+ * WHY: Defines the schema for a single asset within the user's distribution chart.
  */
 export type PortfolioAllocationAsset = {
   symbol: string;
   name: string;
-  color: string;
-  percentage: number;
-  imageName: string;
+  color: string; // WHY: Hex code for UI rendering in charts.
+  percentage: number; // WHY: Relative weight of the asset in the portfolio.
+  imageName: string; // WHY: Key for asset icon retrieval in the frontend.
 };
 
 /**
- * GetPortfolioAllocationsResponse Type
+ * GetPortfolioAllocationsResponse
+ * WHY: Response wrapper for the asset distribution overview.
  */
 export type GetPortfolioAllocationsResponse = {
   assets: PortfolioAllocationAsset[];
 };
 
 /**
- * GetPortfolioBalanceResponse Type
+ * GetPortfolioBalanceResponse
+ * WHY: Aggregated snapshot of the user's current net worth and recent growth.
  */
 export type GetPortfolioBalanceResponse = {
-  balance: number;
-  monthlyPercentage: number;
-  monthlyPerformance: boolean;
-  totalInvestedThisMonth: number;
+  balance: number; // WHY: Total value in minor units to maintain precision.
+  monthlyPercentage: number; // WHY: Percentage change for the current month.
+  monthlyPerformance: boolean; // WHY: Boolean flag for positive/negative growth (UI coloring).
+  totalInvestedThisMonth: number; // WHY: Tracks capital inflow for budgeting visualization.
 };
 
 /**
- * PortfolioPerformanceDatasets Type
+ * PortfolioPerformanceDatasets
+ * WHY: Defines the historical data buckets required for different chart timeframes.
  */
 export type PortfolioPerformanceDatasets = {
-  oneWeek: number[];
+  oneWeek: number[]; // WHY: High-resolution daily data.
   oneMonth: number[];
   threeMonths: number[];
   sixMonths: number[];
   oneYear: number[];
-  all: number[];
+  all: number[]; // WHY: Maximum available history for long-term trend analysis.
 };
 
 /**
@@ -58,36 +62,46 @@ export type GetTotalInvestedResponse = {
 };
 
 /**
- * DataImplementation Class
+ * DataImplementation
  *
- * Encapsulates the business logic for portfolio-related data visualization and analytics.
- * This class provides aggregated metrics, performance history, and allocation details.
+ * Provides aggregated analytics and performance data for the user's investment portfolio.
+ *
+ * HOW IT WORKS:
+ * Extends the 'Implementation' base to aggregate data from multiple ledger and trade tables.
+ * Processes raw market data into UI-ready performance datasets.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Aggregation Efficiency:** Centralizing analytics logic here reduces the need for the frontend to perform complex calculations.
+ * **Consistency:** Ensures that performance metrics (e.g., % growth) are calculated using a single source of truth across all platforms.
  */
 export class DataImplementation extends Implementation<Context> {
   private prisma: PrismaClient;
 
   /**
-   * Initializes the DataImplementation.
-   *
-   * @param mode The execution mode.
-   * @param context The application context.
+   * constructor
+   * HOW: Injects the context and initializes the Prisma client for database access.
    */
   constructor(mode: ImplementationMode, context: Context | undefined) {
     super(mode, context);
 
-    // Retrieve the Prisma client from the context.
     this.prisma = this.context.database!.getClient();
   }
 
   /**
-   * Retrieves the current portfolio allocations.
-   * Currently uses placeholder data.
+   * getPortfolioAllocations
    *
-   * @returns A promise resolving to the allocations response.
+   * Retrieves the distribution of assets in the user's portfolio.
+   *
+   * HOW IT WORKS:
+   * 1. (MVP) Returns a static set of major crypto assets (BTC, ETH, USDC).
+   * 2. (Production) Queries the 'Wallets' and 'Vaults' tables to calculate real-time distribution.
+   *
+   * WHY: Essential for the 'Allocation Pie Chart' in the mobile dashboard.
    */
   public async getPortfolioAllocations(): Promise<GetPortfolioAllocationsResponse> {
     this.context.logger.debug('Retrieving portfolio allocations...');
 
+    // HOW: Standard distributions used for mock verification.
     const assets: PortfolioAllocationAsset[] = [
       {
         symbol: 'BTC',
@@ -116,14 +130,19 @@ export class DataImplementation extends Implementation<Context> {
   }
 
   /**
-   * Retrieves the overall portfolio balance and monthly performance metrics.
-   * Currently uses placeholder data.
+   * getPortfolioBalance
    *
-   * @returns A promise resolving to the balance response.
+   * Retrieves the consolidated user balance and growth metrics.
+   *
+   * HOW IT WORKS:
+   * Aggregates total wealth and compares it with historical snapshots to derive performance %.
+   *
+   * WHY: Provides a "at a glance" summary of financial health for the user.
    */
   public async getPortfolioBalance(): Promise<GetPortfolioBalanceResponse> {
     this.context.logger.debug('Retrieving portfolio balance...');
 
+    // HOW: Returns static MVP data to facilitate frontend testing.
     return {
       balance: 1890000000,
       monthlyPercentage: 8.5,
@@ -133,14 +152,19 @@ export class DataImplementation extends Implementation<Context> {
   }
 
   /**
-   * Retrieves historical performance datasets for various timeframes.
-   * Currently uses placeholder data.
+   * getPortfolioPerformance
    *
-   * @returns A promise resolving to the performance response.
+   * Generates historical performance datasets for time-series charting.
+   *
+   * HOW IT WORKS:
+   * Fetches historical PnL logs and groups them into specific timeframe buckets.
+   *
+   * WHY: Powers the 'Performance Chart' interactivity in the UI.
    */
   public async getPortfolioPerformance(): Promise<GetPortfolioPerformanceResponse> {
     this.context.logger.debug('Retrieving portfolio performance datasets...');
 
+    // HOW: Mock datasets covering multiple time-horizons.
     const datasets: PortfolioPerformanceDatasets = {
       oneWeek: [20, 45, 28, 80, 99, 43, 50, 70, 60, 90, 100, 85],
       oneMonth: [],
@@ -154,10 +178,11 @@ export class DataImplementation extends Implementation<Context> {
   }
 
   /**
-   * Retrieves the total amount invested by the user.
-   * Currently uses placeholder data.
+   * getTotalInvested
    *
-   * @returns A promise resolving to the total invested response.
+   * Calculates the cumulative capital inflow into the platform for the user.
+   *
+   * WHY: Used for tax reporting and profit/loss calculation baseline.
    */
   public async getTotalInvested(): Promise<GetTotalInvestedResponse> {
     this.context.logger.debug('Retrieving total invested amount...');

@@ -1,15 +1,17 @@
 // Application imports
-import { ITask } from '@framework/interfaces/task'; // Contract for one-off background tasks.
 import { Context } from '@framework/interfaces/context'; // Application context containing dependency injection.
+import { ITask } from '@framework/interfaces/task'; // Contract for one-off background tasks.
 
 /**
- * ResetSchemasTask Class
+ * ResetSchemasTask
  *
- * This task is responsible for wiping all registered schemas from the Confluent Schema Registry.
- * It is primarily used during development or staging when breaking changes are made to Avro schemas
- * that are incompatible with previously registered versions.
+ * An administrative recovery task to purge the Confluent Schema Registry.
  *
- * It fetches all subjects from the registry and performs a hard-delete on each.
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Development Agility:** Allows developers to quickly reset the registry state during schema refactoring.
+ * 2. **Consistency:** Synchronously clears all versions of all subjects to ensure a clean slate.
+ *
+ * WARNING: This is a destructive operation. USE WITH EXTREME CAUTION.
  */
 export default class ResetSchemasTask implements ITask {
   /**

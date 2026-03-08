@@ -1,10 +1,27 @@
+/**
+ * IIdentityProvider
+ *
+ * Abstract contract for third-party identity verification services.
+ *
+ * WHY:
+ * 1. **Vendor Agility:** Decouples the business logic from specific KYC providers (e.g., Didit, SumSub).
+ * 2. **Consistency:** Ensures all identity integrations return a standardized session response.
+ */
 export interface IIdentityProvider {
+  /**
+   * createSession
+   * HOW: Orchestrates the initialization of a verification flow with the upstream provider.
+   */
   createSession(vendorData: string): Promise<IdentitySessionResponse>;
 }
 
+/**
+ * IdentitySessionResponse
+ * WHY: Standardized DTO for passing verification session details to the frontend or other services.
+ */
 export type IdentitySessionResponse = {
-  sessionId: string;
-  sessionToken: string;
-  verificationUrl: string;
-  status: string;
+  sessionId: string; // The provider's internal session identifier.
+  sessionToken: string; // Temporary token for client-side SDK initialization.
+  verificationUrl: string; // Direct link for the user to complete the KYC process.
+  status: string; // Initial status of the verification (e.g., 'created').
 };

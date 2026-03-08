@@ -1,61 +1,62 @@
 // Module imports
-import * as grpc from '@grpc/grpc-js';
-import { GraphQLError } from 'graphql';
+import * as grpc from '@grpc/grpc-js'; // Import the gRPC core library to access status codes and utility functions for RPC error handling.
+import { GraphQLError } from 'graphql'; // Import the standard GraphQLError class to ensure type-safe error propagation within the GraphQL execution engine.
 
 // Application imports
-import { throwGraphQLError } from '@framework/helpers/throw-graphql-error';
-import { GrpcApplicationError, throwGrpcError } from '@framework/helpers/throw-grpc-error';
-import type { Context } from '@framework/interfaces/context';
+import { throwGraphQLError } from '@framework/helpers/throw-graphql-error'; // Import helper to consistently format and throw errors destined for the GraphQL gateway.
+import { GrpcApplicationError, throwGrpcError } from '@framework/helpers/throw-grpc-error'; // Import custom gRPC error types and thrower to maintain structured error responses in cross-service communication.
+import type { Context } from '@framework/interfaces/context'; // Import the Context type to enforce its use as the dependency injection container for all implementations.
 
 /**
- * Modes of operation for a Domain Implementation.
- * - GraphQL: Synchronous requests from the API gateway.
- * - gRPC: Synchronous cross-service requests.
- * - Consumer: Asynchronous background tasks triggered by Kafka events.
+ * ImplementationMode Enum
+ *
+ * Defines the operational context of a Domain Implementation.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **Transport Awareness:** Allows the same business logic to adapt its behavior (especially error handling) based on how it was invoked (API vs Worker).
  */
 export enum ImplementationMode {
-  GraphQL,
-  gRPC,
-  Consumer,
+  GraphQL, // Synchronous request-response cycle from the public API gateway.
+  gRPC, // Synchronous internal call between microservices.
+  Consumer, // Asynchronous background processing triggered by message broker (Kafka) events.
 }
 
 /**
  * Abstract Base Class for Domain Implementations.
  *
- * HOW IT WORKS:
- * This class serves as the foundation for all business logic containers (Implementations).
- * It enforces that a valid execution Context is provided upon instantiation, ensuring
- * that all dependencies (database, logger, i18n, etc.) are available.
+ * The `Implementation` class is the foundational block for all business logic in the Amaterasu ecosystem.
  *
- * MISSION CRITICAL: AUTOMATED ERROR CATCHING
- * The constructor returns a Proxy of the instance. This Proxy intercepts all method calls
- * and wraps them in a global try/catch block. This block uses the instance's `mode`
- * to automatically translate unhandled exceptions into the correct transport-level
- * error format (GraphQLError or GrpcApplicationError).
+ * HOW IT WORKS:
+ * 1. Every domain-specific implementation (e.g., `WalletImplementation`) extends this class.
+ * 2. It requires a `mode` and a `Context` upon instantiation.
+ * 3. CRITICAL: The constructor returns a `Proxy` that wraps every internal method call in a high-level try/catch block.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Zero Boilerplate:** Developers don't need to manually wrap every method in try/catch.
- * 2. **Transport Agnostic:** The same logic can be used for GraphQL and gRPC, with errors
- *    automatically adapting to the entry point.
- * 3. **Consistency:** Guaranteed standardized error responses across the entire ecosystem.
+ * 1. **AOP (Aspect Oriented Programming):** By using a Proxy, we inject cross-cutting concerns (like global error handling and logging) without cluttering the domain code.
+ * 2. **Dry Principle:** Developers write pure business logic without the boilerplate of repetitive try/catch blocks for different transports.
+ * 3. **Reliability:** Ensures that no unhandled exception ever crashes the process; they are always caught and translated into a valid transport-level response.
  */
 export abstract class Implementation<T = Context> {
+  // Protected properties to store the operational state and dependencies for the subclass.
   protected context: T;
   protected mode: ImplementationMode;
 
   /**
    * Initializes the Implementation with a validated context and transparent error handling.
-   * @param mode The mode the implementation is running in (e.g., GraphQL).
-   * @param context The dependency injection container.
+   *
+   * @param mode The operational mode (GraphQL, gRPC, or Consumer).
+   * @param context The dependency injection container containing infrastructure clients.
    */
   constructor(mode: ImplementationMode, context: T | undefined) {
+    // Validate that the context is present. Without a context, dependencies like the DB or Logger cannot be accessed.
     if (!context) {
+      // If context is missing, throw a transport-specific error immediately.
       if (mode === ImplementationMode.GraphQL) {
         throwGraphQLError({
           message: 'Implementation context is missing',
           code: 'INTERNAL_SERVER_ERROR',
           type: 'SYSTEM_ERROR',
-          displayable: false, // Internal error, do not show to users.
+          displayable: false, // Security: Do not leak internal system failures to the end-user.
         });
       }
 
@@ -69,41 +70,53 @@ export abstract class Implementation<T = Context> {
         });
       }
 
+      // Fallback for non-transport modes.
       throw new Error('Implementation context is missing');
     }
 
+    // Attach the validated context and mode to the instance.
     this.context = context;
     this.mode = mode;
 
     /**
-     * --- TRANSPARENT ERROR WRAPPER ---
-     * We return a Proxy of 'this' to intercept all method calls.
-     * This allows us to unify error handling at the framework layer without
-     * polluting domain logic with boilerplate try/catch blocks.
+     * --- TRANSPARENT ERROR WRAPPER (PROXY) ---
+     * Returning a Proxy from the constructor is a powerful pattern to intercept all property access.
+     *
+     * WHY: This allows us to "wrap" every method call in a decorator-like fashion without using experimental TS decorators.
      */
     return new Proxy(this, {
+      /**
+       * Intercepts property access.
+       * @param target The original implementation instance.
+       * @param prop The name of the property or method being accessed.
+       * @param receiver The proxy instance.
+       */
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
 
-        // We only wrap methods, excluding the constructor and private/internal methods.
+        // We only wrap public methods, excluding the constructor and private/internal methods (prefixed with _).
         if (typeof value === 'function' && typeof prop === 'string' && prop !== 'constructor' && !prop.startsWith('_')) {
+          /**
+           * Return a wrapper function that handles the execution and error catch.
+           */
           return async (...args: any[]) => {
             try {
               /**
-               * Execute the actual business logic.
-               * We use await to catch both sync and async exceptions.
+               * Execute the actual domain logic method.
+               * Using `await` ensures we catch both synchronous throws and rejected promises.
                */
               return await value.apply(target, args);
             } catch (error) {
               /**
-               * Delegate to the centralized error handler.
-               * Cast to any to access the protected handleError method.
+               * If an error occurs, delegate to the centralized `handleError` translator.
+               * This method will convert the error into the correct format for the current `mode`.
                */
               return (target as any).handleError(error);
             }
           };
         }
 
+        // Return the original property value if it's not a method we want to wrap.
         return value;
       },
     });
@@ -113,13 +126,20 @@ export abstract class Implementation<T = Context> {
    * Centralized Error Translator
    * Automatically branches error logic based on the implementation mode.
    *
-   * @param error The raw error caught by the Proxy.
+   * HOW IT WORKS:
+   * 1. Detects the current `mode`.
+   * 2. Maps the raw error (which could be a Zod error, a Prisma error, or a custom one) into a transport-native error.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Encapsulation:** Subclasses don't need to know how to format errors for GraphQL vs gRPC.
+   * 2. **No Double-Wrapping:** Checks if the error is already formatted to prevent recursive wrapping.
+   *
+   * @param error The raw error object caught by the Proxy.
    * @throws {GraphQLError | GrpcApplicationError | Error}
    */
   protected handleError(error: any): never {
-    // 1. GraphQL Mode: Throw native Apollo errors.
+    // 1. GraphQL Mode: Transform the error into an Apollo-compatible GraphQLError.
     if (this.mode === ImplementationMode.GraphQL) {
-      // Avoid double wrapping if already a GraphQLError.
       if (error instanceof GraphQLError) {
         throw error;
       }
@@ -133,9 +153,8 @@ export abstract class Implementation<T = Context> {
       });
     }
 
-    // 2. gRPC Mode: Throw native gRPC errors with metadata.
+    // 2. gRPC Mode: Transform the error into a Google gRPC-compatible status error with metadata.
     if (this.mode === ImplementationMode.gRPC) {
-      // Avoid double wrapping if already a GrpcApplicationError.
       if (error instanceof GrpcApplicationError) {
         throw error;
       }
@@ -151,6 +170,7 @@ export abstract class Implementation<T = Context> {
     }
 
     // 3. Consumer/Other Modes: Re-throw the original error.
+    // WHY: In background consumers, we want the framework to catch the raw error for Kafka retries/DLQ processing.
     throw error;
   }
 }

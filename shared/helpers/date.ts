@@ -1,24 +1,27 @@
 // Module imports
-import { Locale } from '@prisma/client'; // Prisma generated types.
-import { DateTime } from 'luxon'; // Date manipulation library.
+import { Locale } from '@prisma/client'; // Prisma-generated enums for strict locale validation.
+import { DateTime } from 'luxon'; // Industry-standard library for immutable date/time objects and heavy transformations.
 
 /**
  * getBirthDateFormat
  *
- * Returns the expected birth date format based on the user's locale.
+ * Resolves the regional date presentation format based on the requesting user's geographic locale.
  *
- * @param locale The user's locale (e.g., PT, EN).
- * @returns The date format string (e.g., 'dd/MM/yyyy' or 'MM/dd/yyyy').
+ * HOW IT WORKS:
+ * Maps the internal 'Locale' enum to standardized Luxon formatting strings ('dd/MM/yyyy' or 'MM/dd/yyyy').
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **I18n Compliance:** Ensures that dates are displayed to the user in the format they expect based on their country.
+ * 2. **Centralization:** Prevents developers from hardcoding locale-specific logic across different UI or API layers.
  */
 export function getBirthDateFormat(locale: Locale): string {
-  // Map locales to their respective date formats.
   switch (locale) {
     case Locale.PT:
       return 'dd/MM/yyyy';
     case Locale.EN:
       return 'MM/dd/yyyy';
     default:
-      // Fallback to standard ISO or a sensible default if locale is unknown.
+      // WHY: Defaulting to US format (MM/dd/yyyy) as the global fallback standard.
       return 'MM/dd/yyyy';
   }
 }
@@ -26,17 +29,15 @@ export function getBirthDateFormat(locale: Locale): string {
 /**
  * parseBirthDate
  *
- * Parses a birth date string into a Luxon DateTime object based on the user's locale.
+ * Parses a regional birth date string into a structured Luxon DateTime object.
+ *
  * HOW IT WORKS:
- * It retrieves the correct format for the locale and uses luxon to parse the string.
+ * 1. Resolves the locale-specific format string via 'getBirthDateFormat'.
+ * 2. Utilizes Luxon's 'fromFormat' to perform strict parsing.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **Encapsulation:** Hides the parsing complexity and library dependency from the callers.
- * 2. **Consistency:** Centralizes both the format and the parsing logic.
- *
- * @param date The birth date string.
- * @param locale The user's locale.
- * @returns A Luxon DateTime object representing the birth date.
+ * 1. **Encapsulation:** Hides the underlying parsing complexity and library (Luxon) dependency from the business domains.
+ * 2. **Type Safety:** Returns a rich DateTime object instead of a raw string or native Date, enabling easier transformations and comparisons downstream.
  */
 export function parseBirthDate(date: string, locale: Locale): DateTime {
   const format = getBirthDateFormat(locale);

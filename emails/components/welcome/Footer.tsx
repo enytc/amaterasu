@@ -4,12 +4,15 @@ import { BRAND_COLORS, COMMON_STYLES } from '@emails/components/welcome/Constant
 import { WelcomeEmailI18n } from '@emails/components/welcome/Locales';
 
 /**
- * Footer component for the Welcome email.
- * Includes copyright and essential brand links.
+ * Footer
+ *
+ * HOW IT WORKS:
+ * Renders copyright notices, legal disclaimers, and social links using inline styles for legacy email client compatibility.
+ *
+ * WHY: Ensures legal compliance and provides secondary navigation to social presence.
  */
-
 interface FooterProps {
-  i18n: WelcomeEmailI18n['footer'];
+  i18n: WelcomeEmailI18n['footer']; // WHY: Localization anchor.
 }
 
 export const Footer = ({ i18n }: FooterProps) => (

@@ -1,31 +1,28 @@
 /**
- * IWalletProvider Interface
+ * IWalletProvider
  *
- * Defines the common contract for wallet management across different infrastructure providers (e.g., wallet-mock, Magic Labs).
- * This abstraction allows the business logic to remain agnostic of the underlying KMS or custodial service.
+ * Abstract contract for custodial wallet orchestration and key-pair management.
+ *
+ * WHY:
+ * 1. **Infrastructure Agnostic:** Decouples business logic from specific wallet-as-a-service (WaaS) providers (e.g., Magic Labs).
+ * 2. **Security Abstraction:** Provides a unified interface for TEE-backed encryption without exposing vendor-specific complexities.
  */
 export interface IWalletProvider {
   /**
-   * Creates a new Wallet Group in the provider.
-   *
-   * @param resourceId The customer-provided resource ID for the wallet group.
-   * @returns A promise resolving to the created wallet group details.
+   * createWalletGroup
+   * HOW: Initializes a logical grouping of wallets (e.g., for a specific user or vault strategy).
    */
   createWalletGroup(resourceId: string): Promise<CreatedWalletGroup>;
 
   /**
-   * Creates a new custodial wallet on a specific blockchain network.
-   *
-   * @param options Configuration for the new wallet.
-   * @returns A promise resolving to the created wallet details.
+   * createWallet
+   * HOW: Generates a new custodial wallet on a specified network with provider-specific encryption.
    */
   createWallet(options: CreateWalletOptions): Promise<CreatedWallet>;
 
   /**
-   * Retrieves the wallet group ID for a specific resource ID from the provider.
-   *
-   * @param resourceId The customer-provided resource ID to search for.
-   * @returns A promise resolving to the wallet group UUID if found, otherwise null.
+   * getWalletGroupId
+   * HOW: Resolves the provider's internal UUID for a given local resource identifier.
    */
   getWalletGroupId(resourceId: string): Promise<string | null>;
 }

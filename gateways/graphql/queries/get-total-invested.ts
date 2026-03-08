@@ -4,13 +4,19 @@ import { IQueryResolver, IResolverParams } from '@framework/interfaces/graphql';
 import { ImplementationMode } from '@framework/interfaces/implementation'; // Execution mode.
 
 /**
- * GetTotalInvestedQueryResolver Class
+ * GetTotalInvestedQueryResolver
  *
- * Exposes the total invested amount to the GraphQL API.
+ * Retrieves the total cumulative amount the user has invested in the platform.
+ *
+ * HOW IT WORKS:
+ * Leverages the 'DataImplementation' to aggregate investment data.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Centralization:** Portfolio-wide statistics are handled by a single domain implementation.
  */
 export default class GetTotalInvestedQueryResolver implements IQueryResolver {
-  public readonly name = 'getTotalInvested';
-  public readonly useSchemas = [];
+  public readonly name = 'getTotalInvested'; // HOW: Defined in 'schema.graphql'.
+  public readonly useSchemas = []; // WHY: No Kafka schemas needed for synchronous reads.
 
   resolve: IResolverParams = (_, __, contextValue) => {
     const context = contextValue!.context;

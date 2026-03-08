@@ -5,15 +5,22 @@ import { cleanEnv, num, str } from 'envalid';
  * ============================================================================
  * AMATERASU GLOBAL CONFIGURATION
  * ============================================================================
- * This file serves as the single source of truth for all global, non-domain-
- * specific environment variables. It strictly validates incoming variables
- * using 'envalid' to ensure the application fails fast on misconfiguration.
+ * The single source of truth for all global, non-domain-specific environment variables.
  *
- * Domains handle their own specific secrets via lazy-loaded configurations.
+ * HOW IT WORKS:
+ * 1. Uses 'envalid' to strictly validate and cast process.env variables at startup.
+ * 2. Organizes raw variables into a deeply nested, strongly typed configuration tree.
+ * 3. Provides a helper 'unescape' to handle complex multi-line strings (e.g., PEM certificates) passed via Docker.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * **Reliability:** Validating configs on boot prevents "runtime surprises" caused by missing env vars deep in the business logic.
+ * **Maintainability:** Strongly typed interfaces ensure that developers get IDE autocompletion and type-safety across the entire codebase.
  * ============================================================================
  */
-
-const unescape = (val: string): string => val.replace(/^"|"$/g, '').replace(/\\n/g, '\n');
+const unescape = (val: string): string =>
+  val
+    .replace(/^"|"$/g, '') // WHY: Strips surrounding quotes added by some CI/CD or Docker environments.
+    .replace(/\\n/g, '\n'); // WHY: Restores newlines for PEM certificates that were escaped as literals in env files.
 
 const env = cleanEnv(process.env, {
   // --------------------------------------------------------------------------
@@ -220,6 +227,9 @@ export interface IConfiguration {
  * ============================================================================
  * The centralized, strictly-typed configuration object injected into the
  * application Context.
+ *
+ * WHY: This object is the system's "wiring diagram". By grouping related settings
+ * (e.g., observability, data, providers), we create a clean API for implementation logic.
  */
 const configurations: IConfiguration = {
   core: {

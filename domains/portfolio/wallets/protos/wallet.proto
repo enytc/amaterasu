@@ -2,37 +2,49 @@ syntax = "proto3";
 
 package domains.portfolio.wallets.services;
 
+// WalletGroupType
+// WHY: Used to isolate wallet groups at the provider level.
 enum WalletGroupType {
-  ACCOUNT = 0;
-  VAULT = 1;
+  ACCOUNT = 0; // WHY: Maps to numeric 0 for proto wire compatibility.
+  VAULT = 1;   // WHY: Maps to numeric 1 for proto wire compatibility.
 }
 
+// KMSType
+// WHY: Used to specify the target KMS provider and key ring for secret storage.
 enum KMSType {
-  KMS_ACCOUNT = 0;
-  KMS_VAULT = 1;
+  KMS_ACCOUNT = 0; // WHY: Uses the shared account KMS infrastructure.
+  KMS_VAULT = 1;   // WHY: Uses the high-security vault KMS infrastructure.
 }
 
+// WalletService
+// HOW IT WORKS: Primary internal interface for specialized wallet operations.
 service WalletService {
   rpc CreateWalletGroup (CreateWalletGroupRequest) returns (CreateWalletGroupResponse);
   rpc CreateBlockchainWallet (CreateBlockchainWalletRequest) returns (CreateBlockchainWalletResponse);
 }
 
+// CreateWalletGroupRequest
 message CreateWalletGroupRequest {
-  WalletGroupType type = 1;
+  WalletGroupType type = 1; // WHY: Specifies which tier to initialize.
 }
 
+// CreateWalletGroupResponse
 message CreateWalletGroupResponse {
-  string id = 1;
+  string id = 1; // WHY: Returns the identifier for the newly created or synchronized group.
 }
 
+// CreateBlockchainWalletRequest
+// HOW: Captures parameters for secure address generation.
 message CreateBlockchainWalletRequest {
-  string external_id = 1;
-  WalletGroupType type = 2;
-  KMSType kms_type = 3;
+  string external_id = 1; // WHY: Unique identifier for the local record (saga coordination).
+  WalletGroupType type = 2; // WHY: Mapping to provider groups.
+  KMSType kms_type = 3;     // WHY: Routing to the correct KMS vault.
 }
 
+// CreateBlockchainWalletResponse
+// HOW: Contains the public metadata returned by the blockchain provider.
 message CreateBlockchainWalletResponse {
-  string id = 1;
-  string public_address = 2;
-  string network = 3;
+  string id = 1; // WHY: Provider's unique record identifier.
+  string public_address = 2; // WHY: The generated on-chain public address.
+  string network = 3; // WHY: Network identifier (MAINNET/TESTNET).
 }

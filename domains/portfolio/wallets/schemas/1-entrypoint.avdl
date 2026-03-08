@@ -1,7 +1,11 @@
 @namespace("com.enytc.amaterasu.portfolio.wallets.v1")
 protocol WalletEntrypoint {
+  /**
+   * Entrypoint
+   * WHY: Initial trigger for the wallet creation saga.
+   */
   record Entrypoint {
-    int period;
-    string strategy;
+    int period;      // WHY: Duration of the investment vault in years.
+    string strategy; // WHY: Selected risk profile (STABILITY/WEALTH).
   }
 }
