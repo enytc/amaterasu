@@ -1,8 +1,7 @@
 // Application imports
-import { walletEntrypointSchema } from '@domains/portfolio/wallets/schemas'; // Avro schema for wallet operations.
 import { VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Business logic implementation.
-import { IResolverContext } from '@framework/interfaces/graphql'; // Interface for GraphQL context wrapper.
-import { IMutationResolver } from '@framework/interfaces/graphql'; // Interface for GraphQL mutation resolvers.
+import { walletEntrypointSchema } from '@domains/portfolio/wallets/schemas'; // Avro schema for wallet operations.
+import { IMutationResolver, IResolverContext } from '@framework/interfaces/graphql'; // Interface for GraphQL context wrapper.
 import { ImplementationMode } from '@framework/interfaces/implementation'; // Execution mode for domain logic.
 import { StrategyType } from '@prisma/client'; // Strategy profile types.
 

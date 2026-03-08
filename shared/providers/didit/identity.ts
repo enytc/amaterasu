@@ -1,7 +1,7 @@
 // Application imports
+import { maskData } from '@framework/helpers/mask-data';
 import { Context } from '@framework/interfaces/context';
 import { IIdentityProvider, IdentitySessionResponse } from '@shared/adapters/identity/interface';
-import { maskData } from '@framework/helpers/mask-data';
 import { diditConfig } from '@shared/providers/didit/configuration';
 
 /**
@@ -50,8 +50,10 @@ export class DiditIdentityProvider implements IIdentityProvider {
 
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      this.context.logger.error({ status: response.status, error: errorBody }, 'Didit session creation failed');
-      throw new Error(`Didit API error ${response.status}: ${JSON.stringify(errorBody)}`);
+      // Security: Didit errorBody might contain traces of tokens or PII.
+      this.context.logger.debug({ error: errorBody }, 'Didit session creation technical failure');
+      this.context.logger.error({ status: response.status }, 'Didit session creation failed');
+      throw new Error(`Didit API error ${response.status}`);
     }
 
     const data = (await response.json()) as any;

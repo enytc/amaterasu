@@ -8,6 +8,7 @@
 // Application imports
 import config from '@config/configuration';
 import { createMemoryDatabase } from '@framework/dependencies/memory';
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Security: Mask sensitive fields in logs.
 import { Context } from '@framework/interfaces/context';
 import { ICurrentUser } from '@framework/interfaces/current-user';
 import { IMutationResolver, IQueryResolver, IResolver, IResolverContext, ISubscriptionResolver } from '@framework/interfaces/graphql';
@@ -23,7 +24,6 @@ import { authDirectiveTransformer, roleDirectiveTransformer } from '@framework/g
 import { getHealthStatus } from '@framework/graphql/health-check';
 import { getAuthKeys } from '@framework/helpers/auth-keys';
 import { verifyJWS } from '@framework/helpers/jws';
-import { maskData } from '@framework/helpers/mask-data';
 import { throwGraphQLError } from '@framework/helpers/throw-graphql-error';
 import { createPublisher } from '@framework/kafka/consumer';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -102,7 +102,25 @@ export class GraphqlServer {
     /**
      * Server cleanup plugin for WS to handle disposals during restarts/shutdowns.
      */
-    const serverCleanup = useServer({ schema, context: this.getSubscriptionContext() }, wsServer);
+    const serverCleanup = useServer(
+      {
+        schema,
+        context: this.getSubscriptionContext(),
+        onConnect: async () => {
+          // WebSocket connection established
+        },
+        onDisconnect: async () => {
+          // WebSocket connection disconnected
+        },
+        onClose: async () => {
+          // WebSocket server closed
+        },
+        onError: async (_ctx, message, errors) => {
+          this.context.logger.error({ message, errors }, 'WebSocket subscription error');
+        },
+      },
+      wsServer,
+    );
 
     /**
      * Plugin: RequestLogger
@@ -583,21 +601,18 @@ export class GraphqlServer {
       return null;
     }
 
-    const safeTokenLog = token ? `${token.substring(0, 15)}...[MASKED]` : 'none';
-    this.context.logger.debug({ token: safeTokenLog }, 'Authenticating request');
+    // Authenticating request
 
     const verified = await verifyJWS(token);
 
     if (verified) {
-      this.context.logger.debug('Token signature verified');
+      // Token signature verified
 
       /**
        * Security: Revocation check.
        * Even if the token is cryptographically valid, we check if its JTI is in our Redis blacklist (logout store).
        */
       if (verified.payload.jti) {
-        this.context.logger.debug({ jti: verified.payload.jti }, 'Checking if JTI exists in revocation list');
-
         const exists = await this.context.memoryDatabase?.exists(verified.payload.jti);
 
         if (exists) {
@@ -612,7 +627,7 @@ export class GraphqlServer {
         }
       }
 
-      this.context.logger.debug({ userId: verified.payload.sub }, 'Authentication successful');
+      // Authentication successful
 
       return {
         id: verified.payload.sub as string,

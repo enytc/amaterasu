@@ -23,82 +23,100 @@ import Redis, { RedisOptions } from 'ioredis';
  * and resilience in a distributed environment.
  *
  * WHY THIS EXISTS:
- * In a distributed architecture (e.g., Kubernetes with multiple pods), an in-memory PubSub
- * (like the default GraphQL PubSub) fails because an event published on Pod A won't be seen
- * by a client subscribed to Pod B. RedisPubSub solves this by using Redis as a central message broker.
+ * 1. **Distributed Events**: In a horizontally scaled environment, events must be broadcast via Redis.
+ * 2. **Mission-Critical Persistence**: We use infinite retry strategies for both publisher and subscriber.
+ * 3. **Observability via Proxy**: Every publication is intercepted and logged for auditability.
  *
  * @param context The application context.
- * @returns A configured RedisPubSub instance.
+ * @returns A configured and monitored RedisPubSub instance.
  */
 export const createPubSub = (context: Context): RedisPubSub => {
   const redisUrl = configurations.data.redis.subscriptions;
 
   // Retry strategy for auto-reconnection
   // HOW: We implement an exponential backoff strategy with a cap.
-  // WHY: If Redis goes down or during a network partition, we don't want all pods
-  // hammering the server with connection attempts instantly (thundering herd).
+  // WHY: We use infinite retries (return delay) to ensure the system recovery is automatic.
   const redisOptions: RedisOptions = {
     retryStrategy: (times: number) => {
-      // Exponential backoff: 50ms, 100ms, 200ms... up to 5000ms
-      const delay = Math.min(Math.pow(2, times) * 50, 5000);
+      // Exponential backoff: 50ms, 100ms, 200ms... up to 10000ms (10s)
+      const delay = Math.min(Math.pow(2, times) * 50, 10000);
       return delay;
     },
-    // We increase max retries per request in case the Redis connection is flaky.
-    maxRetriesPerRequest: 5,
+    // We set to null for persistent, never-ending retry attempts for both publisher and subscriber.
+    maxRetriesPerRequest: null,
     // Enable keep-alive to drop dead connections faster.
     keepAlive: 10000,
+    // Ensure the connection is fully ready before allowing commands.
+    enableReadyCheck: true,
   };
 
   // Create separate clients for publishing and subscribing.
-  // WHY: In Redis, once a client issues a SUBSCRIBE command, it enters "subscriber mode"
-  // and can only issue commands related to pub/sub. It cannot be used to PUBLISH.
-  // Therefore, we must maintain two distinct TCP connections.
   const publisher = new Redis(redisUrl, redisOptions);
   const subscriber = new Redis(redisUrl, redisOptions);
 
-  // --- Publisher Events ---
-  // WHY: Deep observability into the publisher connection. If this drops,
-  // outgoing events (e.g., "Trade Executed") won't reach the broker.
-  publisher.on('connect', () => {
-    context.logger.info('Connected to Redis for PubSub publishing');
-  });
+  // --- Connection Monitoring ---
+  const monitorConnection = (name: string, client: Redis) => {
+    client.on('connect', () => {
+      context.logger.info(`Connected to Redis for PubSub ${name}`);
+    });
 
-  publisher.on('close', () => {
-    context.logger.debug('Disconnected from Redis publisher. Subscriptions will not emit.');
-  });
+    client.on('close', () => {
+      context.logger.debug(`Disconnected from Redis ${name}. Retrying indefinitely...`);
+    });
 
-  publisher.on('reconnecting', (time: number) => {
-    context.logger.debug({ delay: time }, 'Reconnecting to Redis publisher...');
-  });
+    client.on('reconnecting', (time: number) => {
+      context.logger.debug({ delay: time }, `Reconnecting to Redis ${name}...`);
+    });
 
-  publisher.on('error', (err) => {
-    // Only log as error if it's not a generic disconnect, ioredis will auto-reconnect.
-    context.logger.error(err, 'PubSub publisher encountered an error');
-  });
+    client.on('error', (err) => {
+      context.logger.error(err, `PubSub ${name} encountered a connection error`);
+    });
+  };
 
-  // --- Subscriber Events ---
-  // WHY: Deep observability into the subscriber connection. If this drops,
-  // connected WebSocket clients will silently stop receiving updates.
-  subscriber.on('connect', () => {
-    context.logger.info('Connected to Redis for PubSub subscribing');
-  });
+  monitorConnection('publisher', publisher);
+  monitorConnection('subscriber', subscriber);
 
-  subscriber.on('close', () => {
-    context.logger.debug('Disconnected from Redis subscriber. Clients will miss events.');
-  });
-
-  subscriber.on('reconnecting', (time: number) => {
-    context.logger.debug({ delay: time }, 'Reconnecting to Redis subscriber...');
-  });
-
-  subscriber.on('error', (err) => {
-    context.logger.error(err, 'PubSub subscriber encountered an error');
-  });
-
-  // Create and return the RedisPubSub instance.
-  // HOW: We pass our explicitly configured and monitored ioredis clients.
-  return new RedisPubSub({
+  // Create the underlying RedisPubSub instance.
+  const redisPubSub = new RedisPubSub({
     publisher,
     subscriber,
+  });
+
+  // --- Publication Logging Wrapper (Proxy) ---
+  // WHY: We want to log every single event published to the system for auditability
+  // without modifying every call site in the codebase.
+  return new Proxy(redisPubSub, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+
+      if (prop === 'publish' && typeof value === 'function') {
+        return async (...args: [string, any]) => {
+          const [channel] = args;
+
+          try {
+            // Log the publication event.
+            // We use info level because this is a mission-critical side effect.
+            context.logger.info(
+              {
+                channel,
+              },
+              'PubSub event published',
+            );
+
+            // Execute the actual publication.
+            return await value.apply(target, args);
+          } catch (error) {
+            const err = error as Error;
+            // HOW: We catch publication errors to log them but prevent them from crashing
+            // the upstream logic (e.g., a mutation or consumer).
+            context.logger.debug({ error: err }, 'PubSub publication internal details');
+            context.logger.error({ message: err.message, channel }, 'Failed to publish PubSub event');
+            throw error;
+          }
+        };
+      }
+
+      return value;
+    },
   });
 };

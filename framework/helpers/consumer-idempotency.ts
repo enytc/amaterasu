@@ -81,6 +81,7 @@ export class ConsumerIdempotency {
       next_topic: data.next_topic,
       next_schema_name: data.next_schema_name,
       output: data.output,
+      metadata: data.metadata,
       status: 'processed',
       processed_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),

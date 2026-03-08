@@ -1,4 +1,5 @@
 import { Country, Currency, DocumentType, Locale } from '@prisma/client';
+import { parseBirthDate } from '@shared/helpers/date';
 import { documentUtils } from '@shared/helpers/document';
 import { DateTime } from 'luxon';
 import * as z from 'zod';
@@ -26,8 +27,7 @@ export const UpdateUserDataValidation = z
   )
   .refine(
     (data) => {
-      const format = data.locale === Locale.PT ? 'dd/MM/yyyy' : 'MM/dd/yyyy';
-      const dt = DateTime.fromFormat(data.dateOfBirth, format);
+      const dt = parseBirthDate(data.dateOfBirth, data.locale as Locale);
 
       if (!dt.isValid) {
         return false;

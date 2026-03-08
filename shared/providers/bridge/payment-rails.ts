@@ -1,7 +1,7 @@
 // Application imports
+import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
 import { Context } from '@framework/interfaces/context'; // Application context for dependency injection.
 import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Provider interface and types.
-import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
 import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local provider configuration.
 
 /**
@@ -59,10 +59,10 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
     if (!response.ok) {
       // Attempt to parse the error body for better debugging.
       const errorBody = await response.json().catch(() => ({}));
-
-      this.context.logger.error({ status: response.status, error: errorBody }, 'Bridge KYC request failed');
-
-      throw new Error(`Bridge KYC request failed with status ${response.status}: ${JSON.stringify(errorBody)}`);
+      // Security: Bridge errors might contain PII.
+      this.context.logger.debug({ error: errorBody }, 'Bridge KYC technical failure details');
+      this.context.logger.error({ status: response.status }, 'Bridge KYC request failed');
+      throw new Error(`Bridge API error ${response.status}`);
     }
 
     // 5. Parse the successful response.
@@ -99,10 +99,10 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
     if (!response.ok) {
       // Attempt to parse the error body for better debugging.
       const errorBody = await response.json().catch(() => ({}));
-
-      this.context.logger.error({ status: response.status, error: errorBody }, 'Bridge ToS link request failed');
-
-      throw new Error(`Bridge ToS link request failed with status ${response.status}: ${JSON.stringify(errorBody)}`);
+      // Security: Bridge errors might contain PII.
+      this.context.logger.debug({ error: errorBody }, 'Bridge ToS link technical failure details');
+      this.context.logger.error({ status: response.status }, 'Bridge ToS link request failed');
+      throw new Error(`Bridge API error ${response.status}`);
     }
 
     // 5. Parse the successful response.
@@ -113,7 +113,7 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
 
     // 7. Ensure the url property exists.
     if (!result || !result.url) {
-      this.context.logger.error({ result }, 'Bridge ToS link response missing "url" property');
+      this.context.logger.error('Bridge ToS link response missing "url" property');
       throw new Error('Bridge ToS link response missing "url" property');
     }
 

@@ -4,17 +4,9 @@ import { generateUUID } from '@framework/helpers/uuid';
 import { systemConfig } from '@framework/system/configuration';
 
 // Module imports
-import type { JSONWebKeySet, JWTPayload } from 'jose';
-import {
-  calculateJwkThumbprint,
-  createLocalJWKSet,
-  decodeJwt,
-  exportJWK,
-  importPKCS8,
-  importSPKI,
-  jwtVerify,
-  SignJWT,
-} from 'jose';
+import type { JSONWebKeySet, JWTHeaderParameters, JWTPayload } from 'jose';
+import { calculateJwkThumbprint, createLocalJWKSet, decodeJwt, exportJWK, importPKCS8, importSPKI, jwtVerify, SignJWT } from 'jose';
+import pino from 'pino';
 
 type Key = Awaited<ReturnType<typeof importPKCS8>>;
 
@@ -123,7 +115,7 @@ export const signJWS = async (
  * @param token The token to verify
  * @param options Verification options (issuer, audience)
  * @param logger Optional logger to log errors
- * @returns {Promise<{ payload: JWTPayload; protectedHeader: any } | null>}
+ * @returns {Promise<{ payload: JWTPayload; protectedHeader: JWTHeaderParameters } | null>} The verified token data or null
  */
 export const verifyJWS = async (
   token: string,
@@ -131,8 +123,8 @@ export const verifyJWS = async (
     issuer?: string;
     audience?: string;
   } = {},
-  logger?: any,
-) => {
+  logger?: pino.Logger,
+): Promise<{ payload: JWTPayload; protectedHeader: JWTHeaderParameters } | null> => {
   const jwks = await getJWKS();
   const JWKS = createLocalJWKSet(jwks);
 
@@ -145,7 +137,11 @@ export const verifyJWS = async (
     return { payload, protectedHeader };
   } catch (error) {
     if (logger) {
-      logger.error({ error }, 'JWS verification failed');
+      const err = error as Error;
+      // Security: We log the full error object only at debug level to prevent token leakage
+      // from the 'jose' library in production (info/error levels).
+      logger.debug({ error }, 'JWS verification internal error');
+      logger.error({ message: err.message }, 'JWS verification failed');
     }
 
     return null;

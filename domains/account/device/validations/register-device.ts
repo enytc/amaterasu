@@ -7,5 +7,5 @@ export const RegisterDeviceValidation = z.object({
   deviceOSVersion: z.string().min(1),
   platform: z.enum(Object.values(Platform) as [string, ...string[]]),
   pushToken: z.string().min(1),
-  location: z.string().min(1),
+  location: z.string().default('Unknown'),
 });

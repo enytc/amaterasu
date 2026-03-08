@@ -202,7 +202,10 @@ export class WalletImplementation extends Implementation<Context> {
 
       this.context.logger.info({ externalId, network: wallet.network, address: wallet.publicAddress }, 'Blockchain wallet created successfully by provider');
     } catch (error) {
-      this.context.logger.error({ error, externalId }, 'Provider failed to create blockchain wallet');
+      const err = error as Error;
+      // Security: Provider errors might leak the encryptionContext or other metadata.
+      this.context.logger.debug({ error: err, externalId }, 'Blockchain wallet creation provider details');
+      this.context.logger.error({ message: err.message, externalId }, 'Provider failed to create blockchain wallet');
       throw error; // Fail fast: propagate the exact provider error so the consumer can handle/retry it.
     }
 
@@ -223,7 +226,10 @@ export class WalletImplementation extends Implementation<Context> {
         kmsSuccess = true;
         this.context.logger.info({ externalId, kmsType, attempt: kmsAttempts }, 'Wallet secrets securely anchored in KMS');
       } catch (error) {
-        this.context.logger.warn({ error, externalId, attempt: kmsAttempts }, 'Transient failure storing secrets in KMS');
+        const err = error as Error;
+        // Security: KMS errors should be handled with care regarding error object leakage.
+        this.context.logger.debug({ error: err, externalId, attempt: kmsAttempts }, 'KMS storage failure technical details');
+        this.context.logger.warn({ message: err.message, externalId, attempt: kmsAttempts }, 'Transient failure storing secrets in KMS');
         if (kmsAttempts < maxKmsAttempts) {
           // Exponential backoff: 500ms, 1000ms
           await new Promise((resolve) => setTimeout(resolve, 500 * kmsAttempts));

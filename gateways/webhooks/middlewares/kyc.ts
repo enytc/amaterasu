@@ -1,32 +1,36 @@
 // Application imports
 import { Context } from '@framework/interfaces/context'; // Application context.
+import { canonicalizeDiditBody } from '@shared/helpers/didit-canonicalizer'; // Didit canonicalization helper.
 import { diditConfig } from '@shared/providers/didit/configuration'; // Local Didit configuration.
 
 // Module imports
+import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
+import { createHmac, timingSafeEqual } from 'crypto'; // Node.js crypto for HMAC and constant-time comparison.
 import { Context as RequestContext } from 'hono'; // Hono request context.
 import { HTTPException } from 'hono/http-exception'; // Hono HTTP exceptions.
-import { createHmac, timingSafeEqual } from 'crypto'; // Node.js crypto for HMAC and constant-time comparison.
-import { maskData } from '@framework/helpers/mask-data'; // Data masking helper.
 
 /**
  * KYCMiddleware
  *
  * HOW IT WORKS:
- * 1. Validates the presence of 'X-Signature-V2' and 'X-Timestamp' headers.
+ * 1. Validates the presence of 'X-Timestamp' and security headers.
  * 2. Enforces a strict 5-minute freshness window for the 'X-Timestamp' to prevent replay attacks.
- * 3. Extracts the raw request body once to ensure cryptographic integrity (no re-stringification).
- * 4. Computes a local HMAC-SHA256 signature using the shared 'DIDIT_WEBHOOK_SECRET'.
- * 5. Employs constant-time comparison (timingSafeEqual) to verify the signature, mitigating timing attacks.
+ * 3. Supports two verification methods as per Didit's documentation:
+ *    - **X-Signature-V2 (Recommended):** Uses HMCA-SHA256 on a canonical JSON body (sorted keys, shortened floats).
+ *    - **X-Signature-Simple (Fallback):** Uses HMAC-SHA256 on a concatenated string of core fields.
+ * 4. Extracts the raw request body once to ensure cryptographic integrity.
+ * 5. Employs constant-time comparison (timingSafeEqual) to verify signatures.
  * 6. Parses the validated payload and stores it in the Hono context for the downstream route handler.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
  * 1. **Zero-Trust Validation:** No processing occurs before the request's origin and integrity are verified.
- * 2. **Security Hardening:** Buffer-based constant-time comparison is used to ensure resilience against side-channel attacks.
- * 3. **Stream Management:** By reading 'req.text()' once in the middleware, we avoid stream consumption issues in the route.
- * 4. **Auditability:** Warning logs are generated for every failed verification attempt to aid in security monitoring.
+ * 2. **Canonical Integrity:** V2 verification requires a deterministic JSON string structure, regardless of wire format.
+ * 3. **Resilience:** Supporting both signature versions ensures compatibility with different types of events from the provider.
+ * 4. **Timing Attack Resistance:** Constant-time comparison is used to mitigate side-channel leaks.
  */
 export default async function KYCMiddleware(context: Context, requestContext: RequestContext, next: () => Promise<void>): Promise<void> {
-  const signature = requestContext.req.header('X-Signature-V2');
+  const signatureV2 = requestContext.req.header('X-Signature-V2');
+  const signatureSimple = requestContext.req.header('X-Signature-Simple');
   const timestamp = requestContext.req.header('X-Timestamp');
 
   // 1. Configuration Check: Ensure the secret is available.
@@ -37,12 +41,12 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
   }
 
   // 2. Header Validation: Ensure required security headers are present.
-  if (!signature || !timestamp) {
-    context.logger.warn({ hasSignature: !!signature, hasTimestamp: !!timestamp }, 'Webhook rejected: Missing security headers');
+  if (!timestamp || (!signatureV2 && !signatureSimple)) {
+    context.logger.warn({ hasSignatureV2: !!signatureV2, hasSignatureSimple: !!signatureSimple, hasTimestamp: !!timestamp }, 'Webhook rejected: Missing security headers');
     throw new HTTPException(401, { message: 'Unauthorized: Missing security headers' });
   }
 
-  // 3. Raw Body Extraction: Essential for accurate signature verification.
+  // 3. Raw Body Extraction.
   const rawBody = await requestContext.req.text();
   if (!rawBody) {
     context.logger.warn('Webhook rejected: Empty request body');
@@ -50,43 +54,88 @@ export default async function KYCMiddleware(context: Context, requestContext: Re
   }
 
   // 4. Freshness Check: Mitigate replay attacks by enforcing a 300s window.
-  const webhookTimestamp = parseInt(timestamp, 10);
+  const webhookTimestampHeader = parseInt(timestamp, 10);
   const currentTimestamp = Math.floor(Date.now() / 1000);
 
-  if (isNaN(webhookTimestamp) || Math.abs(currentTimestamp - webhookTimestamp) > 300) {
-    context.logger.warn({ webhookTimestamp, currentTimestamp }, 'Webhook rejected: Timestamp expired or invalid');
+  if (isNaN(webhookTimestampHeader) || Math.abs(currentTimestamp - webhookTimestampHeader) > 300) {
+    context.logger.warn({ webhookTimestampHeader, currentTimestamp }, 'Webhook rejected: Timestamp expired or invalid');
     throw new HTTPException(401, { message: 'Unauthorized: Timestamp expired' });
   }
 
-  // 5. Signature Format Validation: Ensure it is strictly a 64-character hex string.
-  // This prevents Buffer.from() from parsing partial or malformed strings which could lead to edge-case bypasses.
-  if (!/^[0-9a-f]{64}$/i.test(signature)) {
-    context.logger.warn({ timestamp }, 'Webhook rejected: Invalid signature format');
-    throw new HTTPException(401, { message: 'Unauthorized: Invalid signature format' });
-  }
-
-  // 6. Signature Computation: Generate the expected HMAC-SHA256.
-  const expectedSignature = createHmac('sha256', secret).update(rawBody).digest('hex');
-
-  // 7. Constant-Time Comparison: Compare buffers to prevent timing attacks.
-  const signatureBuffer = Buffer.from(signature, 'hex');
-  const expectedSignatureBuffer = Buffer.from(expectedSignature, 'hex');
-
-  if (signatureBuffer.length !== expectedSignatureBuffer.length || !timingSafeEqual(signatureBuffer, expectedSignatureBuffer)) {
-    context.logger.warn({ timestamp }, 'Webhook rejected: Signature mismatch');
-    context.logger.debug({ received: signature, expected: expectedSignature, body: maskData(JSON.parse(rawBody || '{}')) }, 'Detailed signature mismatch data');
-    throw new HTTPException(401, { message: 'Unauthorized: Invalid signature' });
-  }
-
-  // 8. Safe JSON Parsing: Attach the validated payload to the context.
+  // 5. Parse JSON for processing.
+  let jsonBody: any;
   try {
-    const body = JSON.parse(rawBody);
-    requestContext.set('webhookBody', body);
+    jsonBody = JSON.parse(rawBody);
   } catch (error) {
     context.logger.error({ error }, 'Webhook rejected: Malformed JSON');
-    context.logger.debug({ rawBody }, 'Malformed body content (unparseable)');
     throw new HTTPException(400, { message: 'Bad Request: Invalid JSON' });
   }
 
+  let verified = false;
+
+  // 6. Signature Verification V2 (Recommended).
+  if (signatureV2) {
+    // Canonicalize body: sort keys recursively and shorten whole floats.
+    const canonicalJson = canonicalizeDiditBody(jsonBody);
+    const expectedSignature = createHmac('sha256', secret).update(canonicalJson, 'utf8').digest('hex');
+
+    if (verifySignature(signatureV2, expectedSignature)) {
+      context.logger.info({ timestamp }, 'Webhook verified via X-Signature-V2');
+      verified = true;
+    }
+  }
+
+  // 7. Fallback: Signature Verification Simple.
+  if (!verified && signatureSimple) {
+    const canonicalString = [
+      timestamp, // Using header timestamp as per ref
+      jsonBody.session_id || '',
+      jsonBody.status || '',
+      jsonBody.webhook_type || '',
+    ].join(':');
+
+    const expectedSignature = createHmac('sha256', secret).update(canonicalString, 'utf8').digest('hex');
+
+    if (verifySignature(signatureSimple, expectedSignature)) {
+      context.logger.info({ timestamp }, 'Webhook verified via X-Signature-Simple');
+      verified = true;
+    }
+  }
+
+  // 8. Final Verdict.
+  if (!verified) {
+    context.logger.warn({ timestamp }, 'Webhook rejected: Signature mismatch');
+    context.logger.debug(
+      {
+        receivedV2: signatureV2,
+        receivedSimple: signatureSimple,
+        body: maskData(jsonBody),
+      },
+      'Detailed signature mismatch data',
+    );
+    throw new HTTPException(401, { message: 'Unauthorized: Invalid signature' });
+  }
+
+  // 9. Store for route handler.
+  requestContext.set('webhookBody', jsonBody);
+
   await next();
+}
+
+/**
+ * Constant-time signature comparison helper.
+ *
+ * @param received Hex string signature from header.
+ * @param expected Hex string signature calculated locally.
+ * @returns True if signatures match.
+ */
+function verifySignature(received: string, expected: string): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(received)) return false;
+
+  const receivedBuffer = Buffer.from(received, 'hex');
+  const expectedBuffer = Buffer.from(expected, 'hex');
+
+  if (receivedBuffer.length !== expectedBuffer.length) return false;
+
+  return timingSafeEqual(receivedBuffer, expectedBuffer);
 }

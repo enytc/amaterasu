@@ -1,14 +1,16 @@
+import { CompleteOnboardingInput, completeOnboardingValidation } from '@domains/account/user/validations/complete-onboarding';
 import { DisplayNameValidation } from '@domains/account/user/validations/display-name';
 import { LoginOrSingupValidation } from '@domains/account/user/validations/login-or-signup';
 import { UpdateUserDataValidation } from '@domains/account/user/validations/update-user-data';
 import { validateInput, ValidatorMode } from '@framework/dependencies/validator';
 import { getJWTMetadata, signJWS } from '@framework/helpers/jws';
+import { maskData } from '@framework/helpers/mask-data';
 import type { Context } from '@framework/interfaces/context';
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation';
-import { Country, Currency, DocumentType, Locale, PrismaClient, Users } from '@prisma/client';
+import { Country, Currency, DocumentType, Locale, Platform, PrismaClient, Users } from '@prisma/client';
 import { AppleAuthMode, verifyAppleIdentityToken } from '@shared/helpers/apple-auth';
+import { parseBirthDate } from '@shared/helpers/date';
 import { cleanDocument } from '@shared/helpers/document';
-import { maskData } from '@framework/helpers/mask-data';
 import { DateTime } from 'luxon';
 
 //
@@ -80,6 +82,8 @@ export type UpdateUserDataResponse = {
 //
 //
 
+export type CompleteOnboardingRequest = CompleteOnboardingInput;
+
 export type CompleteOnboardingResponse = {
   success: boolean;
 };
@@ -117,13 +121,10 @@ export class UserImplementation extends Implementation<Context> {
     const id = this.context.currentUser?.id;
 
     if (!id) {
-      return {
-        success: false,
-      };
+      throw new Error('User not found in context');
     }
 
-    const format = validatedParams.locale === Locale.PT ? 'dd/MM/yyyy' : 'MM/dd/yyyy';
-    const dateOfBirth = DateTime.fromFormat(validatedParams.dateOfBirth, format).toJSDate();
+    const dateOfBirth = parseBirthDate(validatedParams.dateOfBirth, validatedParams.locale as Locale).toJSDate();
 
     await this.prisma.users.update({
       where: {
@@ -133,10 +134,10 @@ export class UserImplementation extends Implementation<Context> {
         fullName: validatedParams.fullName,
         displayName: validatedParams.displayName,
         documentNumber: cleanDocument(validatedParams.documentNumber),
-        documentType: validatedParams.documentType,
-        country: validatedParams.country,
-        currency: validatedParams.currency,
-        locale: validatedParams.locale,
+        documentType: validatedParams.documentType as DocumentType,
+        country: validatedParams.country as Country,
+        currency: validatedParams.currency as Currency,
+        locale: validatedParams.locale as Locale,
         dateOfBirth,
       },
     });
@@ -146,24 +147,91 @@ export class UserImplementation extends Implementation<Context> {
     };
   }
 
-  async completeOnboarding(): Promise<CompleteOnboardingResponse> {
-    this.context.logger.debug('complete onboarding method executed');
+  async completeOnboarding(params: CompleteOnboardingRequest): Promise<CompleteOnboardingResponse> {
+    this.context.logger.debug({ params: maskData(params) }, 'complete onboarding method executed');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, completeOnboardingValidation, params)) as CompleteOnboardingRequest;
+
+    this.context.logger.debug('Params validated, ready to complete onboarding');
 
     const id = this.context.currentUser?.id;
 
     if (!id) {
-      return {
-        success: false,
-      };
+      this.context.logger.error('Attempted to complete onboarding without an authenticated user');
+      throw new Error('User authentication is required for onboarding');
     }
 
-    await this.prisma.users.update({
-      where: {
-        id,
-      },
-      data: {
-        isOnboarded: true,
-      },
+    // WHY: We use a transaction to ensure all onboarding steps are completed atomically.
+    // If any step fails (e.g., profile update, device registration, address creation, or KYC agreement),
+    // the entire operation is rolled back to maintain data consistency.
+    await this.prisma.$transaction(async (tx) => {
+      // 1. Update User Profile
+      // Replicates updateUserData logic but using the transaction client.
+      const dateOfBirth = parseBirthDate(validatedParams.profile.dateOfBirth, validatedParams.profile.locale as Locale).toJSDate();
+
+      await tx.users.update({
+        where: { id },
+        data: {
+          fullName: validatedParams.profile.fullName,
+          displayName: validatedParams.profile.displayName,
+          documentNumber: cleanDocument(validatedParams.profile.documentNumber),
+          documentType: validatedParams.profile.documentType as DocumentType,
+          country: validatedParams.profile.country as Country,
+          currency: validatedParams.profile.currency as Currency,
+          locale: validatedParams.profile.locale as Locale,
+          dateOfBirth,
+          isOnboarded: true,
+        },
+      });
+
+      // 2. Register Device
+      // Replicates DeviceImplementation.registerDevice logic.
+      await tx.devices.upsert({
+        where: {
+          deviceId_userId: {
+            deviceId: validatedParams.device.deviceId,
+            userId: id,
+          },
+        },
+        update: {},
+        create: {
+          userId: id,
+          deviceId: validatedParams.device.deviceId,
+          deviceModel: validatedParams.device.deviceModel,
+          deviceOSVersion: validatedParams.device.deviceOSVersion,
+          platform: validatedParams.device.platform as Platform,
+          pushToken: validatedParams.device.pushToken,
+          location: validatedParams.location.location,
+        },
+      });
+
+      // 3. Create or Update Address
+      // Persists the location details provided during onboarding.
+      await tx.addresses.upsert({
+        where: { userId: id },
+        update: {},
+        create: {
+          userId: id,
+          city: validatedParams.location.city,
+          region: validatedParams.location.region,
+          postalCode: validatedParams.location.postalCode,
+          street: validatedParams.location.street,
+          streetNumber: validatedParams.location.streetNumber,
+          location: validatedParams.location.location,
+          timezone: validatedParams.location.timezone,
+          isoCountryCode: validatedParams.location.isoCountryCode,
+          country: validatedParams.location.country,
+        },
+      });
+
+      // 4. Save Signed Agreement
+      // Replicates KYCImplementation.saveSignedAgreement logic.
+      await tx.kYCs.update({
+        where: { userId: id },
+        data: {
+          signedAgreementId: validatedParams.identity.signedAgreementId,
+        },
+      });
     });
 
     return {
@@ -181,9 +249,7 @@ export class UserImplementation extends Implementation<Context> {
     const id = this.context.currentUser?.id;
 
     if (!id) {
-      return {
-        success: false,
-      };
+      throw new Error('User identifier is missing for display name update');
     }
 
     await this.prisma.users.update({

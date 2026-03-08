@@ -71,7 +71,7 @@ export default class KYCRoute implements IRoute {
       },
       metadata: {
         user_id: body.vendor_data,
-        idempotency_key: deriveIdempotencyKey(body),
+        idempotency_key: deriveIdempotencyKey({ sessionId: body.session_id, status: body.status }),
       },
     });
 

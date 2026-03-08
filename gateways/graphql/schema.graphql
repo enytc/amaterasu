@@ -336,7 +336,7 @@ type Mutation {
   """
   A mutation to complete the user onboarding.
   """
-  completeOnboarding: CompleteOnboardingResponse @requiresAuth
+  completeOnboarding(profile: JSON!, device: JSON!, location: JSON!, security: JSON!, identity: JSON!): CompleteOnboardingResponse @requiresAuth
   """
   A mutation to register a device.
   """

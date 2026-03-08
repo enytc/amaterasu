@@ -243,16 +243,30 @@ export class KafkaConsumer implements IKafkaConsumer {
     const schemaId = this.schemaIds.get(args.schemaName); // Retrieve cached Schema ID.
 
     if (!schemaId) {
+      this.context.logger.error({ schemaName: args.schemaName, registeredSchemas: Array.from(this.schemaIds.keys()) }, 'Schema lookup failed');
       throw new Error(`Schema ${args.schemaName} not registered`); // Fail fast if schema is missing.
     }
 
     // Serialize payload to Avro binary format using the ID.
     const encodedMessage = await this.schemaRegistry.encode(schemaId, args.payload);
 
+    // Construct sanitized headers. Kafka requires string or Buffer values.
+    const headers: Record<string, string> = {};
+    if (args.metadata) {
+      for (const [key, value] of Object.entries(args.metadata)) {
+        headers[key] = String(value);
+      }
+    }
+
+    // Construct the final namespaced topic.
+    // WHY: We check if the topic already starts with the namespace to prevent double-prefixing
+    // (e.g. for dead-letter topic which is already namespaced in configuration).
+    const namespacedTopic = args.topic.startsWith(`${config.core.namespace}-`) ? args.topic : `${config.core.namespace}-${args.topic}`;
+
     await this.producer.send({
-      topic: `${config.core.namespace}-${args.topic}`, // Namespace the topic (e.g., 'staging-my-topic').
-      compression: CompressionTypes.GZIP, // CRITICAL: Use GZIP compression for Hyper-Scale. Reduces bandwidth/storage cost significantly.
-      messages: [{ value: encodedMessage, headers: args.metadata }], // Send message with metadata headers.
+      topic: namespacedTopic,
+      compression: CompressionTypes.GZIP,
+      messages: [{ value: encodedMessage, headers }],
     });
   }
 
@@ -274,7 +288,7 @@ export class KafkaConsumer implements IKafkaConsumer {
 
     this.context.logger.info(`Subscribing to topic: ${topic}...`);
 
-    await this.consumer.subscribe(this.topics); // Subscribe to the topic(s).
+    await this.consumer.subscribe({ ...this.topics, fromBeginning: true }); // Subscribe to the topic(s).
 
     this.context.logger.info(`Subscribed to topic: ${topic}`);
 
@@ -286,12 +300,15 @@ export class KafkaConsumer implements IKafkaConsumer {
      */
     await this.consumer.run({
       eachMessage: async (payload) => {
-        // Create a child logger with context specific to this message for traceability.
-        this.context.logger = this.context.logger.child({
-          consumer_name: this.consumerService.constructor.name,
-          consumer_topic: payload.topic,
-          consumer_partition: payload.partition,
-        });
+        // Create a local child context with logger specific to this message to prevent pollution in concurrent environments.
+        const messageContext: Context = {
+          ...this.context,
+          logger: this.context.logger.child({
+            consumer_name: this.consumerService.constructor.name,
+            consumer_topic: payload.topic,
+            consumer_partition: payload.partition,
+          }),
+        };
 
         /**
          * Helper to explicitly commit the offset of the current message.
@@ -312,7 +329,7 @@ export class KafkaConsumer implements IKafkaConsumer {
         try {
           // Safety check: Ensure message has content.
           if (!payload.message.value) {
-            this.context.logger.error('Message value is null');
+            messageContext.logger.error('Message value is null');
 
             await commitOffsets(); // Skip empty message to avoid blocking.
 
@@ -320,21 +337,17 @@ export class KafkaConsumer implements IKafkaConsumer {
           }
 
           // Parse headers into a metadata object.
-          const metadata: Record<string, unknown> = {};
+          // WHY: We treat all headers as strings. We removed JSON.parse because it could
+          // accidentally coerce numeric IDs (like user_id) into JS numbers, which break
+          // downstream Kafka publishing (which expects strings/Buffers).
+          const metadata: Record<string, string> = {};
 
           if (payload.message.headers) {
             for (const key of Object.keys(payload.message.headers)) {
               const headerValue = payload.message.headers[key];
 
               if (headerValue) {
-                const headerString = headerValue.toString();
-
-                try {
-                  metadata[key] = JSON.parse(headerString); // Attempt to parse JSON headers.
-                } catch {
-                  // If not valid JSON, fallback to raw string value.
-                  metadata[key] = headerString;
-                }
+                metadata[key] = headerValue.toString();
               }
             }
           }
@@ -364,7 +377,7 @@ export class KafkaConsumer implements IKafkaConsumer {
 
           // Check for user_id. This is strict to ensure all events are attributable.
           if (!metadata.user_id) {
-            this.context.logger.error('UserId is missing in metadata');
+            messageContext.logger.error('UserId is missing in metadata');
 
             await commitOffsets(); // Reject message without user context to prevent anonymous actions.
 
@@ -378,7 +391,7 @@ export class KafkaConsumer implements IKafkaConsumer {
 
           // Idempotency key is required to track unique events.
           if (!metadata.idempotency_key) {
-            this.context.logger.error('Idempotency key is missing in metadata');
+            messageContext.logger.error('Idempotency key is missing in metadata');
 
             await commitOffsets(); // Reject message.
 
@@ -386,49 +399,61 @@ export class KafkaConsumer implements IKafkaConsumer {
           }
 
           // Ensure memory database (Redis/Dragonfly) is available.
-          if (!this.context.memoryDatabase) {
-            this.context.logger.error('Memory database is not initialized');
+          if (!messageContext.memoryDatabase) {
+            messageContext.logger.error('Memory database is not initialized');
 
             return; // Do NOT commit. Retry until DB is back (infinite retry loop).
           }
 
           // Initialize idempotency helper.
-          const consumerIdempotency = createConsumerIdempotency(this.context.memoryDatabase);
+          const consumerIdempotency = createConsumerIdempotency(messageContext.memoryDatabase);
 
-          // Construct a globally unique key for this specific step: Topic + ID.
-          const idempotencyKey = `${decodedMessage.topic}-${metadata.idempotency_key as string}`;
+          // Construct a globally unique key for this specific step: Topic + ID + Retries.
+          // WHY: Including the retry count ensures that each DLQ retry is treated as a unique step.
+          // This allows the processor to back off correctly instead of hitting the 'alreadyProcessed'
+          // block and infinitely replaying the same failure.
+          const idempotencyKey = `${decodedMessage.topic}-${metadata.idempotency_key as string}-${metadata.retries || '0'}`;
 
-          this.context.logger = this.context.logger.child({ consumer_idempotency_key: idempotencyKey });
+          // Add traceability to the message-specific logger.
+          const consumerLogger = messageContext.logger.child({ consumer_idempotency_key: idempotencyKey });
+          (messageContext as any).consumerLogger = consumerLogger; // Store for catch block access.
 
           try {
             // Check if this specific event has already been fully processed.
             const alreadyProcessed = await consumerIdempotency.checkEventStatus(idempotencyKey, 'processed');
 
             if (alreadyProcessed) {
-              this.context.logger.warn(`Event with idempotency key ${idempotencyKey} has already been processed, propagating message...`);
+              messageContext.logger.warn(`Event with idempotency key ${idempotencyKey} has already been processed, propagating message...`);
 
               // Retrieve the stored output from the previous successful run.
               const eventData = await consumerIdempotency.getEventData(idempotencyKey);
 
               // If there was a next step (output), reproduce the propagation.
-              if (eventData?.next_topic && eventData?.next_schema_name) {
-                await this.publish({
-                  topic: eventData.next_topic,
-                  schemaName: eventData.next_schema_name,
-                  payload: eventData.output ? JSON.parse(eventData.output) : {},
-                  // CRITICAL: Propagate user_id and idempotency_key for chain continuity.
-                  // We reconstruct metadata using the stored context + current ID.
-                  metadata: {
-                    ...JSON.parse(eventData.metadata || '{}'),
-                    user_id: metadata.user_id as string,
-                    idempotency_key: metadata.idempotency_key as string,
-                  },
-                });
+              if (eventData?.next_topic && eventData?.next_schema_name && eventData.output) {
+                try {
+                  await this.publish({
+                    topic: eventData.next_topic,
+                    schemaName: eventData.next_schema_name,
+                    payload: JSON.parse(eventData.output),
+                    // CRITICAL: Propagate user_id and idempotency_key for chain continuity.
+                    metadata: {
+                      ...JSON.parse(eventData.metadata || '{}'),
+                      user_id: metadata.user_id,
+                      idempotency_key: metadata.idempotency_key,
+                    },
+                  });
+
+                  consumerLogger.info('Message re-propagated successfully from idempotency record');
+                } catch (publishError) {
+                  consumerLogger.error(publishError, 'Failed to re-propagate message after idempotency match');
+                  // We throw here to avoid committing the offset if re-propagation failed.
+                  throw publishError;
+                }
+              } else {
+                consumerLogger.info('Event marked as processed but no propagation was required');
               }
 
               await commitOffsets(); // Mark as handled in Kafka.
-
-              this.context.logger.info('Message propagated successfully');
 
               return;
             }
@@ -445,16 +470,16 @@ export class KafkaConsumer implements IKafkaConsumer {
             });
 
             if (!created) {
-              this.context.logger.warn(`Event with idempotency key ${idempotencyKey} was already processed by another instance, skipping...`);
+              consumerLogger.warn(`Event with idempotency key ${idempotencyKey} was already processed by another instance, skipping...`);
               await commitOffsets();
               return;
             }
 
             // Execute the business logic.
-            this.context.logger.info('Processing message...');
+            consumerLogger.info('Processing message...');
 
             const response = await this.consumerService.processMessage(
-              { ...this.context, dataStreaming: this },
+              { ...messageContext, logger: consumerLogger, dataStreaming: this },
               { topic: decodedMessage.topic, partition: decodedMessage.partition, payload: decodedMessage.message.value, metadata: metadata },
             );
 
@@ -470,8 +495,10 @@ export class KafkaConsumer implements IKafkaConsumer {
             });
 
             // If the processing logic returned a follow-up message, publish it.
-            if (response.topic && response.schemaName && response.payload) {
-              this.context.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schemaName}`);
+            // WHY: We check for payload != null to allow empty objects {} or arrays []
+            // while still blocking null/undefined.
+            if (response.topic && response.schemaName && response.payload != null) {
+              messageContext.logger.info(`Publishing message to topic ${response.topic} with schema ${response.schemaName}`);
 
               await this.publish({
                 topic: response.topic,
@@ -480,16 +507,16 @@ export class KafkaConsumer implements IKafkaConsumer {
                 // Propagate identity and tracing context to the next service.
                 metadata: {
                   ...(response.metadata as Record<string, string>),
-                  user_id: metadata.user_id as string,
-                  idempotency_key: metadata.idempotency_key as string,
+                  user_id: metadata.user_id,
+                  idempotency_key: metadata.idempotency_key,
                   previous_topic: this.consumerService.topic,
                   previous_schema_name: this.consumerService.schema,
                 },
               });
 
-              this.context.logger.info(`Message to topic ${response.topic} with schema ${response.schemaName} sent successfully`);
+              consumerLogger.info(`Message to topic ${response.topic} with schema ${response.schemaName} sent successfully`);
             } else {
-              this.context.logger.info('No response given');
+              consumerLogger.info('No response given or missing propagation fields');
             }
 
             await commitOffsets(); // Commit offset only after full success.
@@ -527,10 +554,10 @@ export class KafkaConsumer implements IKafkaConsumer {
           // End of message processing
           //
 
-          this.context.logger.info('Message processed successfully');
+          consumerLogger.info('Message processed successfully');
         } catch (error) {
           // Catch-all for catastrophic infrastructure failures (e.g. Logging failed, DLQ failed).
-          this.context.logger.error(error, 'Error processing message');
+          messageContext.logger.error(error, 'Error processing message');
 
           const errorID = captureException(error, {
             transactionName: `Kafka Consumer Error: ${topic.toString()}`,
@@ -553,8 +580,21 @@ export class KafkaConsumer implements IKafkaConsumer {
             },
           });
 
-          this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
-          // Note: We do NOT commit here. This will cause a loop, which is correct for infra failures.
+          const errorLogger = (messageContext as any).consumerLogger || messageContext.logger;
+          errorLogger.error({ error_id: errorID }, 'Error sent to error reporter');
+
+          // CRITICAL: Framework-level loop protection.
+          // If we are already in the dead-letter topic and we failed catastrophically,
+          // we MUST NOT attempt to publish to DLQ again as it would cause an infinite loop.
+          // We commit the offset and let the Sentry error be the signal for manual intervention.
+          if (topic.toString() === config.data.kafka.deadLetterTopic || topic.toString().endsWith(`-${config.data.kafka.deadLetterTopic}`)) {
+            errorLogger.fatal('Catastrophic failure in DLQ processor. Committing offset to prevent infinite loop.');
+            await commitOffsets();
+            return;
+          }
+
+          // Note: We do NOT commit here for standard topics.
+          // This will cause a Kafka redelivery, which is correct for infrastructure failures.
         }
       },
     });
@@ -626,9 +666,10 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
   context.logger.info('Consumer service defined');
 
   const schemas = consumerService.useSchemas;
+  const primarySchema = consumerService.schema;
 
-  // Pre-register schemas including the DLQ schema.
-  await consumer.registerSchemas([...schemas, config.data.kafka.deadLetterSchemaName]);
+  // Pre-register schemas including the consumer's primary schema and the DLQ schema.
+  await consumer.registerSchemas([...schemas, primarySchema, config.data.kafka.deadLetterSchemaName]);
 
   // Graceful shutdown handler to ensure clean disconnects.
   const gracefulShutdown = async () => {

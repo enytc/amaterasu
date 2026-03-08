@@ -13,6 +13,7 @@
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import * as crypto from 'crypto';
+import pino from 'pino';
 
 // Generate a valid RSA key pair for testing purposes BEFORE importing the module under test
 // This ensures that when the mocks are initialized, they have access to valid keys.
@@ -151,12 +152,15 @@ describe('JWS Helper', () => {
     it('should return null and optionally log error when token is structurally malformed', async () => {
       // HOW: Pass a garbage string lacking JWT periods.
       // WHY: The application layer should safely receive `null` instead of throwing unhandled exceptions.
-      const mockLogger = { error: jest.fn() };
+      const mockLogger = {
+        error: jest.fn(),
+        debug: jest.fn(),
+      } as unknown as pino.Logger;
       const result = await verifyJWS('not-a-valid-jwt-structure', {}, mockLogger);
 
       expect(result).toBeNull();
       expect(mockLogger.error).toHaveBeenCalled();
-      expect(mockLogger.error.mock.calls[0][1]).toBe('JWS verification failed');
+      expect((mockLogger.error as jest.Mock).mock.calls[0][1]).toBe('JWS verification failed');
     });
 
     it('should return null when token has been tampered with (Invalid Signature)', async () => {
@@ -169,7 +173,10 @@ describe('JWS Helper', () => {
       const tamperedPayload = Buffer.from(JSON.stringify({ score: 999 })).toString('base64url');
       const tamperedToken = `${parts[0]}.${tamperedPayload}.${parts[2]}`;
 
-      const mockLogger = { error: jest.fn() };
+      const mockLogger = {
+        error: jest.fn(),
+        debug: jest.fn(),
+      } as unknown as pino.Logger;
       const result = await verifyJWS(tamperedToken, {}, mockLogger);
 
       expect(result).toBeNull();
@@ -182,7 +189,10 @@ describe('JWS Helper', () => {
       const token = await signJWS({ test: true }, { audience: 'service-a' });
 
       // Attempt verification enforcing 'service-b'
-      const mockLogger = { error: jest.fn() };
+      const mockLogger = {
+        error: jest.fn(),
+        debug: jest.fn(),
+      } as unknown as pino.Logger;
       const result = await verifyJWS(token, { audience: 'service-b' }, mockLogger);
 
       expect(result).toBeNull();

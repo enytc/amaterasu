@@ -1,7 +1,7 @@
 // Application imports
+import { maskData } from '@framework/helpers/mask-data';
 import { Context } from '@framework/interfaces/context';
 import { CreatedWallet, CreatedWalletGroup, CreateWalletOptions, IWalletProvider } from '@shared/adapters/wallet/interface';
-import { maskData } from '@framework/helpers/mask-data';
 import { magicConfig } from '@shared/providers/magic/configuration';
 
 /**
@@ -115,8 +115,10 @@ export class MagicProvider implements IWalletProvider {
     // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      this.context.logger.error({ status: response.status, error: errorBody, resourceId }, 'Magic Wallet Group creation failed');
-      throw new Error(`Magic API error ${response.status}: ${JSON.stringify(errorBody)}`);
+      // Security: errorBody might contain traces of the request payload. Mask or debug log.
+      this.context.logger.debug({ error: errorBody }, 'Magic Wallet Group creation raw error body');
+      this.context.logger.error({ status: response.status, resourceId }, 'Magic Wallet Group creation failed');
+      throw new Error(`Magic API error ${response.status}`);
     }
 
     // Parse and return the successful response
@@ -163,8 +165,10 @@ export class MagicProvider implements IWalletProvider {
     // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      this.context.logger.error({ status: response.status, error: errorBody, options }, 'Magic Wallet creation failed');
-      throw new Error(`Magic API error ${response.status}: ${JSON.stringify(errorBody)}`);
+      // Security: options contains encryptionContext. MUST be masked.
+      this.context.logger.debug({ error: errorBody, options: maskData(options) }, 'Magic Wallet creation raw error details');
+      this.context.logger.error({ status: response.status, resourceId: options.resourceId }, 'Magic Wallet creation failed');
+      throw new Error(`Magic API error ${response.status}`);
     }
 
     // Parse and return the successful response
@@ -206,8 +210,9 @@ export class MagicProvider implements IWalletProvider {
     // Handle error responses from the API
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({}));
-      this.context.logger.error({ status: response.status, error: errorBody, resourceId }, 'Failed to list Magic Wallet Groups');
-      throw new Error(`Magic API error ${response.status}: ${JSON.stringify(errorBody)}`);
+      this.context.logger.debug({ error: errorBody, resourceId }, 'Magic Wallet Group listing raw error');
+      this.context.logger.error({ status: response.status, resourceId }, 'Failed to list Magic Wallet Groups');
+      throw new Error(`Magic API error ${response.status}`);
     }
 
     // Parse and find the wallet group by resource_id

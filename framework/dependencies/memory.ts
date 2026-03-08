@@ -188,7 +188,9 @@ export class MemoryDatabase implements IMemoryDatabase {
 
       this.context.logger.debug({ key, expirationInSeconds }, 'HashSet created successfully');
     } catch (error) {
-      this.context.logger.error({ err: error, key }, 'Failed to create HashSet');
+      const err = error as Error;
+      this.context.logger.debug({ err, key }, `${this.constructor.name} internal error stack`);
+      this.context.logger.error({ message: err.message, key }, `Failed to execute ${this.constructor.name} operation`);
       throw error;
     }
   }
@@ -344,7 +346,7 @@ export class MemoryDatabase implements IMemoryDatabase {
      */
     const luaScript = `
       local currentStatus = redis.call('HGET', KEYS[1], 'status')
-      if currentStatus == 'processed' then
+      if currentStatus == 'processed' or currentStatus == 'processing' then
         return 0
       end
       redis.call('HSET', KEYS[1], unpack(ARGV, 2))

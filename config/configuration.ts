@@ -274,7 +274,7 @@ const configurations: IConfiguration = {
       requestTimeout: 30000,
       connectionTimeout: 30000,
       enforceRequestTimeout: true,
-      deadLetterTopic: `${env.NAMESPACE}-dead-letter`,
+      deadLetterTopic: 'dead-letter',
       deadLetterSchemaName: 'framework.system.schemas.dead-letter',
     },
   },

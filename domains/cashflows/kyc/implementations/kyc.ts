@@ -1,10 +1,10 @@
 // Application imports
-import { createKYCSessionSchema, saveSignedAgreementSchema } from '@domains/cashflows/kyc/validations/kyc'; // Input validation schemas.
+import { CreateKYCSessionInput, createKYCSessionValidation, SaveSignedAgreementInput, saveSignedAgreementValidation } from '@domains/cashflows/kyc/validations/kyc'; // Input validation schemas.
 import { validateInput, ValidatorMode } from '@framework/dependencies/validator'; // Input validation utility.
+import { maskData } from '@framework/helpers/mask-data';
 import type { Context } from '@framework/interfaces/context'; // Application context interface.
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base implementation class and modes.
 import { KYCStatus, PrismaClient } from '@prisma/client'; // Prisma client and generated types.
-import { maskData } from '@framework/helpers/mask-data';
 
 /**
  * CreateKYCSessionResponse
@@ -90,7 +90,7 @@ export class KYCImplementation extends Implementation<Context> {
    */
   public async createKYCSession(params: Record<string, any>): Promise<CreateKYCSessionResponse> {
     // 1. Validate the input using the Zod schema.
-    const validatedParams = await validateInput(ValidatorMode.GraphQL, createKYCSessionSchema, params);
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, createKYCSessionValidation, params)) as CreateKYCSessionInput;
 
     // 2. Retrieve the current user ID from the context.
     const userId = this.context.currentUser?.id;
@@ -182,7 +182,7 @@ export class KYCImplementation extends Implementation<Context> {
    */
   public async saveSignedAgreement(params: Record<string, any>): Promise<SaveSignedAgreementResponse> {
     // 1. Validate the input using the Zod schema.
-    const validatedParams = await validateInput(ValidatorMode.GraphQL, saveSignedAgreementSchema, params);
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, saveSignedAgreementValidation, params)) as SaveSignedAgreementInput;
 
     // 2. Retrieve the current user ID from the context.
     const userId = this.context.currentUser?.id;

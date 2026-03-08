@@ -1,9 +1,9 @@
 // Application imports
 import config from '@config/configuration'; // Global configuration for Kafka topics and schema names.
+import { maskData } from '@framework/helpers/mask-data';
 import { ConsumerPayload, ConsumerResponse, IConsumer } from '@framework/interfaces/consumer'; // Consumer interfaces.
 import { Context } from '@framework/interfaces/context'; // Application context.
 import { PrismaClient } from '@prisma/client'; // Prisma client for database interactions.
-import { maskData } from '@framework/helpers/mask-data';
 
 /**
  * DeadLettersProcessorConsumer Class
@@ -51,11 +51,39 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
     const { topic: originalTopic, schemaName, payload: rawPayload, metadata: rawMetadata, error, error_stack: errorStack, partition, offset } = payload.payload;
 
-    const metadata = JSON.parse(rawMetadata);
+    /**
+     * LOOP PROTECTION:
+     * If the original topic is the dead-letter topic itself, we have a circular failure.
+     * We MUST persist and stop immediately.
+     */
+    if (originalTopic === config.data.kafka.deadLetterTopic || originalTopic.endsWith(`-${config.data.kafka.deadLetterTopic}`)) {
+      context.logger.error({ originalTopic, error }, 'Circular DLQ detected. Persisting and stopping.');
+
+      const prisma: PrismaClient = context.database!.getClient();
+
+      await prisma.deadLetters.create({
+        data: {
+          topic: originalTopic,
+          schemaName,
+          partition: String(partition),
+          offset: String(offset),
+          payload: rawPayload ? JSON.parse(rawPayload) : {},
+          metadata: rawMetadata ? JSON.parse(rawMetadata) : {},
+          error: error || 'Unknown Error',
+          errorStack: errorStack || '',
+        },
+      });
+
+      return {};
+    }
+
+    // Robust parsing of metadata and payload.
+    const metadata = rawMetadata ? JSON.parse(rawMetadata) : {};
+    const parsedPayload = rawPayload ? JSON.parse(rawPayload) : {};
     const retryCount = parseInt(metadata.retries || '0', 10);
 
     context.logger.info({ originalTopic, schemaName, retryCount }, 'Processing message from Dead Letter Queue...');
-    context.logger.debug({ error, payload: maskData(JSON.parse(rawPayload)) }, 'DLQ Error and Payload Details');
+    context.logger.debug({ error, payload: maskData(parsedPayload) }, 'DLQ Error and Payload Details');
 
     // --- CASE A: Terminal Failure (Limit Reached) ---
     if (retryCount >= this.MAX_RETRIES) {
@@ -67,12 +95,12 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
         data: {
           topic: originalTopic,
           schemaName,
-          partition,
-          offset,
-          payload: JSON.parse(rawPayload),
+          partition: String(partition),
+          offset: String(offset),
+          payload: parsedPayload,
           metadata,
-          error,
-          errorStack,
+          error: error || 'Max Retries Reached',
+          errorStack: errorStack || '',
         },
       });
 
@@ -97,21 +125,28 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
     context.logger.info({ originalTopic, schemaName }, 'Re-publishing message for dynamic retry.');
 
     /**
+     * LOCAL SCHEMA REGISTRATION:
+     * Since we reverted global dynamic registration in the framework, we must
+     * manually ensure the target schema is registered here before re-publishing.
+     * This keeps the rest of the framework strict while allowing this specific
+     * service to be agnostic.
+     */
+    if (context.dataStreaming) {
+      context.logger.info({ schemaName }, 'Registering target schema locally in DLQ processor...');
+      await context.dataStreaming.registerSchemas([schemaName]);
+    }
+
+    /**
      * Agnostic Re-Publishing:
      * We return a standard ConsumerResponse. The KafkaConsumer framework
-     * will automatically register the schema if it's not already in cache
-     * and publish the payload to the original topic.
+     * will now find the schema in its local cache and perform the publish.
      */
     return {
       topic: originalTopic,
       schemaName,
-      payload: JSON.parse(rawPayload),
+      payload: parsedPayload,
       metadata: {
         ...metadata,
-        // The retry count is automatically incremented by the KafkaConsumer framework
-        // logic when it prepares the DLQ message, but since we are re-publishing
-        // manually here as a 'next step', we preserve the current state and let the
-        // downstream consumer fail again if needed.
       },
     };
   }

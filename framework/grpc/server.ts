@@ -4,11 +4,11 @@ import { captureException, flushErrors } from '@framework/dependencies/error-rep
 import { createMemoryDatabase } from '@framework/dependencies/memory';
 import { formatToServicePath } from '@framework/helpers/format-service-name';
 import { maskData } from '@framework/helpers/mask-data';
+import { GrpcApplicationError } from '@framework/helpers/throw-grpc-error';
 import { Context } from '@framework/interfaces/context';
 import { IGrpcServer, IGrpcService } from '@framework/interfaces/grpc';
 import { createPublisher } from '@framework/kafka/consumer';
 import { createDependencies } from '@shared/dependencies';
-import { GrpcApplicationError } from '@framework/helpers/throw-grpc-error';
 
 // Module imports
 import * as grpc from '@grpc/grpc-js';
@@ -120,9 +120,20 @@ class GrpcServer implements IGrpcServer {
             metadata: error.metadata,
           });
         } else {
-          callback({
+          // HOW: We create a synthetic GrpcApplicationError for unhandled exceptions
+          // so the client receives a consistent metadata structure (x-error-code, etc.).
+          const syntheticError = new GrpcApplicationError({
+            message: error.message || 'Internal Server Error',
             code: error.code || grpc.status.INTERNAL,
-            details: error.message || 'Internal Server Error',
+            customCode: 'INTERNAL_SERVER_ERROR',
+            type: 'SYSTEM_ERROR',
+            displayable: false,
+          });
+
+          callback({
+            code: syntheticError.code,
+            details: syntheticError.message,
+            metadata: syntheticError.metadata,
           });
         }
       }

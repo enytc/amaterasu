@@ -3,6 +3,7 @@ import { throwGraphQLError } from '@framework/helpers/throw-graphql-error';
 
 // Module imports
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import pino from 'pino';
 
 export enum AppleAuthMode {
   GraphQL,
@@ -17,7 +18,7 @@ export enum AppleAuthMode {
  * @param logger Optional logger to log errors
  * @returns {Promise<void>}
  */
-export const verifyAppleIdentityToken = async (mode: AppleAuthMode, identityToken: string, audience: string, logger?: any): Promise<void> => {
+export const verifyAppleIdentityToken = async (mode: AppleAuthMode, identityToken: string, audience: string, logger?: pino.Logger): Promise<void> => {
   const JWKS = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
 
   try {
@@ -28,7 +29,11 @@ export const verifyAppleIdentityToken = async (mode: AppleAuthMode, identityToke
     });
   } catch (error) {
     if (logger) {
-      logger.error({ error }, 'Apple identity token verification failed');
+      const err = error as Error;
+      // Security: Apple identity tokens can be leaked via jose error objects.
+      // We only log the full error at debug level.
+      logger.debug({ error }, 'Apple identity token verification internal details');
+      logger.error({ message: err.message }, 'Apple identity token verification failed');
     }
 
     if (mode === AppleAuthMode.GraphQL) {

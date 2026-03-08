@@ -98,6 +98,10 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
     ]);
 
     // 5. Notify the system and frontend via PubSub.
+    // WHY: We add a 5-second delay to ensure all database transactions are fully committed
+    // and replicated across all instances before the frontend receives the update signal.
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+
     await context.pubSub?.publish('ONBOARDING_STATUS_CHANGED', {
       onboardingStatusChanged: { userId, approved: isApproved },
     });
