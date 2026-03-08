@@ -111,12 +111,12 @@ services:
       - SERVICE_TYPE=graphql
       - SERVICE_NAME=gateways.graphql
       - GATEWAY_NAME=graphql
-      - PORT=80
+      - PORT=81
     labels:
       - "traefik.enable=true"
       # The /graphql path handles both HTTP (Query/Mutation) and WebSockets (Subscriptions)
       - "traefik.http.routers.graphql.rule=PathPrefix(`/graphql`) || PathPrefix(`/jwks`)"
-      - "traefik.http.services.graphql.loadbalancer.server.port=80"
+      - "traefik.http.services.graphql.loadbalancer.server.port=81"
     depends_on:
       - traefik
       - redpanda
@@ -141,13 +141,13 @@ services:
       - SERVICE_TYPE=rest
       - SERVICE_NAME=gateways.webhooks
       - GATEWAY_NAME=webhooks
-      - PORT=80
+      - PORT=82
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.webhooks.rule=PathPrefix(`/webhooks`)"
       - "traefik.http.middlewares.webhooks-strip.stripprefix.prefixes=/webhooks"
       - "traefik.http.routers.webhooks.middlewares=webhooks-strip"
-      - "traefik.http.services.webhooks.loadbalancer.server.port=80"
+      - "traefik.http.services.webhooks.loadbalancer.server.port=82"
     depends_on:
       - traefik
       - redpanda
@@ -319,17 +319,13 @@ services:
           cpus: "0.1"
           memory: 128M
 
-  # ----------------------------------------------------------------------------
-  # Vaults: Consumers
-  # ----------------------------------------------------------------------------
-
-  "8-create-vault":
+  "8-publish-creation-event":
     image: amaterasu:dev
     env_file:
       - .env.development
     environment:
       - SERVICE_TYPE=consumer
-      - SERVICE_NAME=domains.portfolio.vaults.consumers.create-vault
+      - SERVICE_NAME=domains.portfolio.wallets.consumers.8-publish-creation-event
     depends_on:
       redpanda:
         condition: service_healthy

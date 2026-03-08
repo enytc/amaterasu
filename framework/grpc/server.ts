@@ -16,6 +16,23 @@ import * as protoLoader from '@grpc/proto-loader'; // Utility to load .proto fil
 import path from 'path'; // Node.js path module for resolving local file system references.
 
 /**
+ * ServerStatus Enum
+ *
+ * Defines the possible states of a server lifecycle.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **State Consistency:** Prevents race conditions or illegal transitions (e.g., starting a server that's already running).
+ */
+export enum ServerStatus {
+  IDLE, // Server is instantiated but not listening.
+  STARTING, // Server is in the process of booting dependencies and binding ports.
+  RUNNING, // Server is fully operational and accepting traffic.
+  STOPPING, // Server is draining connections and closing resources.
+  STOPPED, // Server has completed a graceful shutdown.
+  FAILED, // Server encountered a catastrophic error during lifecycle transition.
+}
+
+/**
  * GrpcServer Class
  *
  * Implements a production-hardened gRPC server architecture.
@@ -29,12 +46,14 @@ import path from 'path'; // Node.js path module for resolving local file system 
  * 1. **Maintainability:** centralizing common logic (logging, error handling) into a single wrapper avoids duplication in domain services.
  * 2. **Security:** Native data masking at the framework level prevents accidental disclosure of PII in gRPC traces.
  * 3. **Observability:** Propagates 'x-request-id' from metadata to ensure distributed tracing continuity.
+ * 4. **Reliability:** Uses a finite state machine (ServerStatus) to ensure deterministic lifecycle transitions.
  */
 class GrpcServer implements IGrpcServer {
   private readonly context: Context; // Base system context.
   private readonly server: grpc.Server; // The underlying @grpc/grpc-js Server instance.
   private readonly host: string; // The host string (e.g., '0.0.0.0').
   private readonly port: number; // The port number to bind.
+  private status: ServerStatus = ServerStatus.IDLE; // Current operational status of the server instance.
 
   /**
    * Initializes the GrpcServer instance.
@@ -250,12 +269,21 @@ class GrpcServer implements IGrpcServer {
    * WHY: Simplifies internal network communication in microservice clusters.
    */
   public async start(): Promise<void> {
+    if (this.status !== ServerStatus.IDLE) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring start() call as server is not in IDLE state');
+      return;
+    }
+
+    this.status = ServerStatus.STARTING;
+
     return new Promise<void>((resolve, reject) => {
       this.server.bindAsync(`${this.host}:${this.port}`, grpc.ServerCredentials.createInsecure(), (err, port) => {
         if (err) {
+          this.status = ServerStatus.FAILED;
           this.context.logger.error(err, 'Failed to bind gRPC server');
           return reject(err);
         }
+        this.status = ServerStatus.RUNNING;
         this.context.logger.info(`gRPC server running at http://${this.host}:${port}`);
         resolve();
       });
@@ -269,9 +297,16 @@ class GrpcServer implements IGrpcServer {
    * WHY: Ensures that existing calls are allowed to complete before the process exits.
    */
   public async stop(): Promise<void> {
+    if (this.status !== ServerStatus.RUNNING && this.status !== ServerStatus.STARTING) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring stop() call as server is not active');
+      return;
+    }
+
+    this.status = ServerStatus.STOPPING;
     this.context.logger.info('Shutting down gRPC server gracefully...');
     return new Promise<void>((resolve) => {
       this.server.tryShutdown(() => {
+        this.status = ServerStatus.STOPPED;
         this.context.logger.info('gRPC server stopped');
         resolve();
       });

@@ -52,19 +52,37 @@ import { createClient, RedisClientType } from 'redis'; // Native Redis client fo
 import { WebSocketServer } from 'ws'; // Node.js WebSocket library for low-level socket management.
 
 /**
+ * ServerStatus Enum
+ *
+ * Defines the possible states of a server lifecycle.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **State Consistency:** Prevents race conditions or illegal transitions (e.g., starting a server that's already running).
+ */
+export enum ServerStatus {
+  IDLE, // Server is instantiated but not listening.
+  STARTING, // Server is in the process of booting dependencies and binding ports.
+  RUNNING, // Server is fully operational and accepting traffic.
+  STOPPING, // Server is draining connections and closing resources.
+  STOPPED, // Server has completed a graceful shutdown.
+  FAILED, // Server encountered a catastrophic error during lifecycle transition.
+}
+
+/**
  * GraphqlServer Class
  *
  * Encapsulates the integration between Express, Apollo Server, and the Amaterasu framework.
  *
  * HOW IT WORKS:
  * 1. Constructor: Sets up basic HTTP server and security hardening (Helmet, Trust Proxy).
- * 2. start(): Orchestrates the initialization of the GraphQL engine, WebSockets, and distributed state stores.
- * 3. stop(): Implements a graceful shutdown sequence to ensure no data loss during drainage.
+ * 2. start(): Orchestrates the initialization of the GraphQL engine with explicit status guards.
+ * 3. stop(): Implements a rigorous graceful shutdown sequence with explicit status guards.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
  * 1. **Scalability:** Designed for horizontal scaling using Redis for both Pub/Sub and Rate Limiting.
  * 2. **Security-First:** Implements strict depth limiting, CSRF prevention, and masked error responses by default.
  * 3. **Observability:** Integrated with Sentry, Pino logging, and per-request UUIDs for deep operational insights.
+ * 4. **Reliability:** Uses a finite state machine (ServerStatus) to ensure deterministic lifecycle transitions.
  */
 export class GraphqlServer {
   public readonly app: express.Application; // The underlying Express 5 application instance.
@@ -72,6 +90,7 @@ export class GraphqlServer {
   public readonly context: Context; // The framework-level context container.
   public apolloServer!: ApolloServer<IResolverContext>; // The running Apollo Server instance.
   private rateLimitClient?: RedisClientType; // Dedicated Redis client specifically for distributed rate limiting.
+  private status: ServerStatus = ServerStatus.IDLE; // Current operational status of the server instance.
 
   /**
    * Initializes the server with basic HTTP hardening and high-load optimizations.
@@ -125,221 +144,258 @@ export class GraphqlServer {
    * 3. **Manual Signal Handling:** 'stopOnTerminationSignals' is disabled because we implement a more sophisticated hierarchical drainage in 'createGraphQLServer'.
    */
   public async start(): Promise<void> {
-    // Compile and validate the dynamic GraphQL schema.
-    const schema = await this.createSchema();
+    // Guard: Prevent double-start or illegal transitions.
+    // WHY: Calling listen() on an already-listening server throws ERR_SERVER_ALREADY_LISTEN.
+    if (this.status !== ServerStatus.IDLE) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring start() call as server is not in IDLE state');
+      return;
+    }
 
-    /**
-     * WebSocket Server Configuration
-     * WHY: We use 'ws' and 'graphql-ws' together as it is the modern, performant standard for subscriptions.
-     */
-    const wsServer = new WebSocketServer({
-      server: this.httpServer,
-      path: '/graphql', // WHY: Shared path with HTTP ensures simple URL management for clients.
-    });
+    this.status = ServerStatus.STARTING;
 
-    /**
-     * Subscriptions Lifecycle Management
-     * WHY: Provides a hook into the WebSocket server to handle context creation and cleanup.
-     */
-    const serverCleanup = useServer(
-      {
-        schema,
-        context: this.getSubscriptionContext(), // WHY: Subscriptions need a specialized context for token validation.
-        onConnect: async () => {
-          this.context.logger.info('WebSocket connection established');
-        },
-        onDisconnect: async () => {
-          // WebSocket connection disconnected
-        },
-        onClose: async () => {
-          // WebSocket server closed
-        },
-        onError: async (_ctx, message, errors) => {
-          this.context.logger.error({ message, errors }, 'WebSocket subscription error');
-        },
-      },
-      wsServer,
-    );
+    try {
+      // Compile and validate the dynamic GraphQL schema.
+      const schema = await this.createSchema();
 
-    /**
-     * @plugin RequestLoggerPlugin
-     * Implementation of an Apollo plugin to log every incoming operation.
-     * WHY: Essential for audit trails and debugging performance issues in production.
-     */
-    const RequestLoggerPlugin = {
-      requestDidStart: async (requestContext: any) => {
-        // Guard: Skip logging introspection to avoid flooding logs with developer-tool traffic.
-        if (requestContext.request.operationName !== 'IntrospectionQuery') {
-          const maskedVariables = maskData(requestContext.request.variables);
-          this.context.logger.debug(
-            {
-              query: requestContext.request.query,
-              variables: maskedVariables,
-            },
-            'GraphQL request started',
-          );
-        }
-      },
-    };
-
-    /**
-     * Apollo Server Initialization
-     *
-     * HOW: Configures the core engine with production-hardened defaults.
-     */
-    this.apolloServer = new ApolloServer<IResolverContext>({
-      schema,
-      // WHY: Introspection is a security risk in production as it exposes the entire schema to potential attackers.
-      introspection: !config.core.environment.isProd,
-      csrfPrevention: true, // WHY: Prevents browser-based side-channel attacks by requiring specific headers.
-      cache: 'bounded', // WHY: Prevents memory exhaustion attacks via large cache keys.
-      stopOnTerminationSignals: false, // WHY: We handle SIGTERM manually for precise drainage order.
-      validationRules: [depthLimit(10)], // WHY: DoS protection against recursive query attacks.
-      includeStacktraceInErrorResponses: !config.core.environment.isProd, // WHY: Security: Stack traces reveal internal folder structures and logic.
       /**
-       * formatError
-       * Centralized error sanitizer and Sentry reporter.
+       * WebSocket Server Configuration
+       * WHY: We use 'ws' and 'graphql-ws' together as it is the modern, performant standard for subscriptions.
        */
-      formatError: (formattedError, error) => {
-        this.context.logger.error(error, 'GraphQL Execution Error');
+      const wsServer = new WebSocketServer({
+        server: this.httpServer,
+        path: '/graphql', // WHY: Shared path with HTTP ensures simple URL management for clients.
+      });
 
-        // Allow explicitly safe errors to bypass generic masking.
-        if (formattedError.extensions?.public) {
-          return formattedError;
-        }
-
-        // Capture the exception in Sentry with rich metadata.
-        const errorID = captureException(error, {
-          transactionName: 'GraphQL Request',
-          tags: {
-            graphql_error_code: (formattedError.extensions?.code as string) || 'UNKNOWN',
+      /**
+       * Subscriptions Lifecycle Management
+       * WHY: Provides a hook into the WebSocket server to handle context creation and cleanup.
+       */
+      const serverCleanup = useServer(
+        {
+          schema,
+          context: this.getSubscriptionContext(), // WHY: Subscriptions need a specialized context for token validation.
+          onConnect: async () => {
+            this.context.logger.info('WebSocket connection established');
           },
-          contexts: {
-            'Execution Details': {
-              whatsHappening: 'The Apollo Server formatError lifecycle callback caught an error while executing resolver chains.',
-              expectedOutcome: 'The GraphQL query or mutation should have accurately resolved and returned a fully typed response.',
-              possibleCauses: '1. Resolver unhandled exception. 2. Invalid structure. 3. Infrastructure timeout. 4. Context failure.',
+          onDisconnect: async () => {
+            // WebSocket connection disconnected
+          },
+          onClose: async () => {
+            // WebSocket server closed
+          },
+          onError: async (_ctx, message, errors) => {
+            this.context.logger.error({ message, errors }, 'WebSocket subscription error');
+          },
+        },
+        wsServer,
+      );
+
+      /**
+       * @plugin RequestLoggerPlugin
+       * Implementation of an Apollo plugin to log every incoming operation.
+       * WHY: Essential for audit trails and debugging performance issues in production.
+       */
+      const RequestLoggerPlugin = {
+        requestDidStart: async (requestContext: any) => {
+          // Guard: Skip logging introspection to avoid flooding logs with developer-tool traffic.
+          if (requestContext.request.operationName !== 'IntrospectionQuery') {
+            const maskedVariables = maskData(requestContext.request.variables);
+            this.context.logger.debug(
+              {
+                query: requestContext.request.query,
+                variables: maskedVariables,
+              },
+              'GraphQL request started',
+            );
+          }
+        },
+      };
+
+      /**
+       * Apollo Server Initialization
+       *
+       * HOW: Configures the core engine with production-hardened defaults.
+       */
+      this.apolloServer = new ApolloServer<IResolverContext>({
+        schema,
+        // WHY: Introspection is a security risk in production as it exposes the entire schema to potential attackers.
+        introspection: !config.core.environment.isProd,
+        csrfPrevention: true, // WHY: Prevents browser-based side-channel attacks by requiring specific headers.
+        cache: 'bounded', // WHY: Prevents memory exhaustion attacks via large cache keys.
+        stopOnTerminationSignals: false, // WHY: We handle SIGTERM manually for precise drainage order.
+        validationRules: [depthLimit(10)], // WHY: DoS protection against recursive query attacks.
+        includeStacktraceInErrorResponses: !config.core.environment.isProd, // WHY: Security: Stack traces reveal internal folder structures and logic.
+        /**
+         * formatError
+         * Centralized error sanitizer and Sentry reporter.
+         */
+        formatError: (formattedError, error) => {
+          this.context.logger.error(error, 'GraphQL Execution Error');
+
+          // Allow explicitly safe errors to bypass generic masking.
+          if (formattedError.extensions?.public) {
+            return formattedError;
+          }
+
+          // Capture the exception in Sentry with rich metadata.
+          const errorID = captureException(error, {
+            transactionName: 'GraphQL Request',
+            tags: {
+              graphql_error_code: (formattedError.extensions?.code as string) || 'UNKNOWN',
+            },
+            contexts: {
+              'Execution Details': {
+                whatsHappening: 'The Apollo Server formatError lifecycle callback caught an error while executing resolver chains.',
+                expectedOutcome: 'The GraphQL query or mutation should have accurately resolved and returned a fully typed response.',
+                possibleCauses: '1. Resolver unhandled exception. 2. Invalid structure. 3. Infrastructure timeout. 4. Context failure.',
+              },
+            },
+            extra: {
+              graphqlQuery: formattedError.path,
+              graphqlLocations: formattedError.locations,
+              originalError: error,
+            },
+          });
+
+          /**
+           * Generic Error Response
+           * WHY: Opaque error messages block information disclosure attacks.
+           */
+          return {
+            message: 'Internal Server Error',
+            extensions: {
+              code: 'INTERNAL_SERVER_ERROR',
+              errorId: errorID, // WHY: Provides a correlation ID for the user to report and us to find in Sentry.
+            },
+          };
+        },
+        plugins: [
+          RequestLoggerPlugin,
+          ApolloServerPluginDrainHttpServer({ httpServer: this.httpServer }),
+          {
+            // Custom plugin logic to handle WS disposal during Apollo shutdown.
+            async serverWillStart() {
+              return {
+                async drainServer() {
+                  await serverCleanup.dispose();
+                },
+              };
             },
           },
-          extra: {
-            graphqlQuery: formattedError.path,
-            graphqlLocations: formattedError.locations,
-            originalError: error,
+          /**
+           * Security Plugin: Field Suggestions Masker
+           * Prevents schema mining by obscuring suggestions.
+           */
+          ...(config.core.environment.isProd
+            ? [
+                {
+                  async requestDidStart() {
+                    return {
+                      async didEncounterErrors(requestContext: any) {
+                        if (requestContext.errors) {
+                          requestContext.errors.forEach((err: any) => {
+                            if (err.message.includes('Did you mean')) {
+                              err.message = 'Invalid query.';
+                            }
+                          });
+                        }
+                      },
+                    };
+                  },
+                },
+              ]
+            : []),
+          // Inline profiling traces for performance tuning.
+          ApolloServerPluginInlineTrace({
+            includeErrors: { transform: (err) => (config.core.environment.isProd ? null : err) },
+          }),
+        ],
+      });
+
+      // Boot the Apollo engine.
+      await this.apolloServer.start();
+
+      /**
+       * Distributed Rate Limiting (Redis Store)
+       *
+       * WHY: In a cluster, standard in-memory rate limiting is ineffective as quotas aren't shared.
+       * We use a dedicated Redis instance to track IP-based and user-based quotas across all nodes.
+       */
+      if (config.core.environment.isProd) {
+        this.rateLimitClient = createClient({
+          url: config.data.redis.rateLimit,
+          socket: {
+            connectTimeout: 10000,
+            keepAlive: true,
+            keepAliveInitialDelay: 5000,
+            reconnectStrategy: (retries: number) => {
+              const delay = Math.min(Math.pow(2, retries) * 50, 5000);
+              const jitter = Math.random() * 0.4 + 0.8;
+              return delay * jitter;
+            },
           },
         });
 
-        /**
-         * Generic Error Response
-         * WHY: Opaque error messages block information disclosure attacks.
-         */
-        return {
-          message: 'Internal Server Error',
-          extensions: {
-            code: 'INTERNAL_SERVER_ERROR',
-            errorId: errorID, // WHY: Provides a correlation ID for the user to report and us to find in Sentry.
-          },
-        };
-      },
-      plugins: [
-        RequestLoggerPlugin,
-        ApolloServerPluginDrainHttpServer({ httpServer: this.httpServer }),
-        {
-          // Custom plugin logic to handle WS disposal during Apollo shutdown.
-          async serverWillStart() {
-            return {
-              async drainServer() {
-                await serverCleanup.dispose();
-              },
-            };
-          },
-        },
-        /**
-         * Security Plugin: Field Suggestions Masker
-         * Prevents schema mining by obscuring suggestions.
-         */
-        ...(config.core.environment.isProd
-          ? [
-              {
-                async requestDidStart() {
-                  return {
-                    async didEncounterErrors(requestContext: any) {
-                      if (requestContext.errors) {
-                        requestContext.errors.forEach((err: any) => {
-                          if (err.message.includes('Did you mean')) {
-                            err.message = 'Invalid query.';
-                          }
-                        });
-                      }
-                    },
-                  };
-                },
-              },
-            ]
-          : []),
-        // Inline profiling traces for performance tuning.
-        ApolloServerPluginInlineTrace({
-          includeErrors: { transform: (err) => (config.core.environment.isProd ? null : err) },
-        }),
-      ],
-    });
+        this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Client Error'));
 
-    // Boot the Apollo engine.
-    await this.apolloServer.start();
+        this.rateLimitClient.on('ready', () => {
+          this.context.logger.info('Connected to Rate Limit Redis');
 
-    /**
-     * Distributed Rate Limiting (Redis Store)
-     *
-     * WHY: In a cluster, standard in-memory rate limiting is ineffective as quotas aren't shared.
-     * We use a dedicated Redis instance to track IP-based and user-based quotas across all nodes.
-     */
-    if (config.core.environment.isProd) {
-      this.rateLimitClient = createClient({
-        url: config.data.redis.rateLimit,
-        socket: {
-          connectTimeout: 10000,
-          keepAlive: true,
-          keepAliveInitialDelay: 5000,
-          reconnectStrategy: (retries: number) => {
-            const delay = Math.min(Math.pow(2, retries) * 50, 5000);
-            const jitter = Math.random() * 0.4 + 0.8;
-            return delay * jitter;
-          },
-        },
-      });
-
-      this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Client Error'));
-
-      this.rateLimitClient.on('ready', () => {
-        this.context.logger.info('Connected to Rate Limit Redis');
-
-        // Start manual heartbeat.
-        const heartbeatInterval = setInterval(async () => {
-          if (this.rateLimitClient?.isOpen) {
-            try {
-              await this.rateLimitClient.ping();
-            } catch (error) {
-              this.context.logger.error(error, 'Rate Limit Redis heartbeat failed');
+          // Start manual heartbeat.
+          const heartbeatInterval = setInterval(async () => {
+            if (this.rateLimitClient?.isOpen) {
+              try {
+                await this.rateLimitClient.ping();
+              } catch (error) {
+                this.context.logger.error(error, 'Rate Limit Redis heartbeat failed');
+              }
+            } else {
+              clearInterval(heartbeatInterval);
             }
-          } else {
-            clearInterval(heartbeatInterval);
-          }
-        }, 30000);
+          }, 30000);
+        });
+
+        await this.rateLimitClient.connect();
+      }
+
+      // Finalize the middleware pipeline.
+      this.applyMiddlewares();
+
+      const host = config.core.network.host;
+      const port = config.core.network.port;
+
+      /**
+       * HTTP Listen Orchestration
+       *
+       * HOW: Uses a Promise-wrapped listener with an explicit error interceptor.
+       * WHY: 'httpServer.listen' is asynchronous; we must wait for the 'listening' event to confirm success,
+       * while also catching 'error' events (like EADDRINUSE) to prevent the process from hanging.
+       */
+      await new Promise<void>((resolve, reject) => {
+        // Temporary error listener for the binding phase.
+        const errorHandler = (err: Error) => {
+          this.status = ServerStatus.FAILED;
+          this.context.logger.error(err, 'Failed to start HTTP listener');
+          reject(err);
+        };
+
+        this.httpServer.once('error', errorHandler);
+
+        this.httpServer.listen(port, host, () => {
+          // Success: Remove the temporary error listener and resolve.
+          this.httpServer.removeListener('error', errorHandler);
+          this.status = ServerStatus.RUNNING;
+          resolve();
+        });
       });
 
-      await this.rateLimitClient.connect();
+      this.context.logger.info(`GraphQL server ready at http://${host}:${port}`);
+      this.context.logger.info(`Subscriptions ready at ws://${host}:${port}`);
+    } catch (error) {
+      this.status = ServerStatus.FAILED;
+      this.context.logger.error(error, 'Crash during GraphQL server startup');
+      throw error;
     }
-
-    // Finalize the middleware pipeline.
-    this.applyMiddlewares();
-
-    const host = config.core.network.host;
-    const port = config.core.network.port;
-
-    // Start listening for connections.
-    await new Promise<void>((resolve) => this.httpServer.listen(port, host, resolve));
-
-    this.context.logger.info(`GraphQL server ready at http://${host}:${port}`);
-    this.context.logger.info(`Subscriptions ready at ws://${host}:${port}`);
   }
 
   /**
@@ -357,6 +413,13 @@ export class GraphqlServer {
    * 2. **Professional Drainage:** Using 'quit()' on Redis ensures any buffered commands are flushed before the client disconnects.
    */
   public async stop(): Promise<void> {
+    // Guard: Only allow stopping if the server is currently active.
+    if (this.status !== ServerStatus.RUNNING && this.status !== ServerStatus.STARTING) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring stop() call as server is not active');
+      return;
+    }
+
+    this.status = ServerStatus.STOPPING;
     this.context.logger.info('Stopping GraphQL server...');
 
     try {
@@ -378,8 +441,10 @@ export class GraphqlServer {
         });
       });
 
+      this.status = ServerStatus.STOPPED;
       this.context.logger.info('GraphQL server stopped successfully');
     } catch (error) {
+      this.status = ServerStatus.FAILED;
       this.context.logger.error(error, 'Error during GraphQL server stop');
       throw error;
     }
@@ -431,6 +496,9 @@ export class GraphqlServer {
 
     // Endpoint to retrieve public JWS keys for third-party verification.
     this.app.get('/jwks', (req, res) => getAuthKeys(req, res));
+
+    // WHY: Security hardening: Explicitly limit the size of incoming JSON payloads to prevent memory exhaustion attacks.
+    this.app.use(express.json({ limit: '100kb' }));
 
     /**
      * Production Rate Limiter (Distributed)
@@ -575,9 +643,6 @@ export class GraphqlServer {
         const Resolver = await import(p);
         const resolverInstance: IQueryResolver = new Resolver.default();
 
-        // WHY: Ensure any required Kafka schemas are ready before use.
-        await this.registerSchemas(resolverInstance.useSchemas);
-
         // Map the method to the schema name.
         obj[type][resolverInstance.name] = resolverInstance.resolve;
       }
@@ -600,8 +665,6 @@ export class GraphqlServer {
       for (const p of paths) {
         const Resolver = await import(p);
         const resolverInstance: IMutationResolver = new Resolver.default();
-
-        await this.registerSchemas(resolverInstance.useSchemas);
 
         obj[type][resolverInstance.name] = resolverInstance.resolve;
       }
@@ -663,6 +726,40 @@ export class GraphqlServer {
     resolvers = await getQueryResolvers(queryPaths, resolvers);
     resolvers = await getMutationResolvers(mutationPaths, resolvers);
     resolvers = await getSubscriptionResolvers(subscriptionPaths, resolvers);
+
+    /**
+     * COLLECTIVE SCHEMA REGISTRATION
+     *
+     * HOW: Collects all 'useSchemas' requirements from all loaded resolvers, deduplicates them,
+     * and performs a single batch registration with the Confluent Schema Registry.
+     *
+     * WHY: significantly reduces startup latency by minimizing RTTs to the registry and prevents
+     * race conditions where multiple resolvers might try to register the same schema simultaneously.
+     */
+    const allRequiredSchemas = new Set<string>();
+
+    // Extract schemas from Query resolvers.
+    if (resolvers.Query) {
+      for (const path of queryPaths) {
+        const Resolver = (await import(path)).default;
+        new Resolver().useSchemas.forEach((s: string) => allRequiredSchemas.add(s));
+      }
+    }
+
+    // Extract schemas from Mutation resolvers.
+    if (resolvers.Mutation) {
+      for (const path of mutationPaths) {
+        const Resolver = (await import(path)).default;
+        new Resolver().useSchemas.forEach((s: string) => allRequiredSchemas.add(s));
+      }
+    }
+
+    // Convert Set to Array and perform batch registration.
+    const uniqueSchemas = Array.from(allRequiredSchemas);
+    if (uniqueSchemas.length > 0) {
+      this.context.logger.info({ schemas: uniqueSchemas }, 'Batch registering Kafka schemas for GraphQL resolvers');
+      await this.registerSchemas(uniqueSchemas);
+    }
 
     // Guard: A GraphQL schema without any root operations is technically valid but practically useless.
     if (!resolvers.Query && !resolvers.Mutation && !resolvers.Subscription) {
@@ -863,8 +960,10 @@ export const createGraphQLServer = async (context: Context): Promise<GraphqlServ
   // Create the server instance.
   const server = new GraphqlServer(context);
 
-  // Start the server (this awaits the HTTP 'listen' event).
-  await server.start();
+  // WHY: createGraphQLServer is a factory; it should return the server instance.
+  // The actual 'start()' (bind to port) is orchestrated by the main entrypoint (index.ts)
+  // to allow for more precise control over the startup sequence.
+  // BEFORE: await server.start(); // This was causing ERR_SERVER_ALREADY_LISTEN when index.ts called it again.
 
   /**
    * Graceful Shutdown Implementation

@@ -1,5 +1,6 @@
 // Application imports
 import { CreateVaultRequest, VaultCreationResponse, VaultImplementation } from '@domains/portfolio/vaults/implementations/vault'; // Domain logic for custodial vaults.
+import { walletEntrypointSchema } from '@domains/portfolio/wallets/schemas';
 import { IMutationResolver, IResolverParams } from '@framework/interfaces/graphql'; // GraphQL resolver contracts and context.
 import { ImplementationMode } from '@framework/interfaces/implementation'; // operational mode.
 
@@ -16,7 +17,7 @@ import { ImplementationMode } from '@framework/interfaces/implementation'; // op
  */
 export default class CreateVaultMutation implements IMutationResolver {
   public readonly name: string = 'createVault'; // HOW: Matches field in Mutation type.
-  public readonly useSchemas: Array<string> = []; // WHY: direct DB persistence in this flow.
+  public readonly useSchemas: Array<string> = [walletEntrypointSchema]; // WHY: direct DB persistence in this flow.
 
   /**
    * resolve
@@ -31,6 +32,10 @@ export default class CreateVaultMutation implements IMutationResolver {
     const vaultImplementation = new VaultImplementation(ImplementationMode.GraphQL, context);
 
     // HOW: Standardizes the flow by delegating logic and security context resolution to the domain.
-    return vaultImplementation.createVault(args);
+    return vaultImplementation.createVault({
+      period: args.period,
+      strategy: args.strategy,
+      idempotencyKey: contextValue?.idempotencyKey,
+    });
   };
 }

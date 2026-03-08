@@ -32,6 +32,23 @@ import { trimTrailingSlash } from 'hono/trailing-slash'; // URL normalizer to pr
 import { createClient, RedisClientType } from 'redis'; // Native Redis client for high-throughput state synchronization.
 
 /**
+ * ServerStatus Enum
+ *
+ * Defines the possible states of a server lifecycle.
+ *
+ * WHY IT WAS IMPLEMENTED THIS WAY:
+ * 1. **State Consistency:** Prevents race conditions or illegal transitions (e.g., starting a server that's already running).
+ */
+export enum ServerStatus {
+  IDLE, // Server is instantiated but not listening.
+  STARTING, // Server is in the process of booting dependencies and binding ports.
+  RUNNING, // Server is fully operational and accepting traffic.
+  STOPPING, // Server is draining connections and closing resources.
+  STOPPED, // Server has completed a graceful shutdown.
+  FAILED, // Server encountered a catastrophic error during lifecycle transition.
+}
+
+/**
  * RestServer
  *
  * The primary entry point for the RESTful API Gateway.
@@ -44,6 +61,7 @@ import { createClient, RedisClientType } from 'redis'; // Native Redis client fo
  * WHY IT WAS IMPLEMENTED THIS WAY:
  * 1. **Encapsulation:** By wrapping Hono in a class, we can easily manage singleton dependencies (publisher, database) across the entire gateway.
  * 2. **Performance:** Hono was selected for its ultra-low latency specifically for high-throughput webhook processing.
+ * 3. **Reliability:** Uses a finite state machine (ServerStatus) to ensure deterministic lifecycle transitions.
  */
 class RestServer {
   private readonly context: Context;
@@ -51,6 +69,7 @@ class RestServer {
   private readonly app: Hono;
   private server!: ServerType;
   private rateLimitClient?: RedisClientType;
+  private status: ServerStatus = ServerStatus.IDLE;
 
   /**
    * constructor
@@ -169,12 +188,18 @@ class RestServer {
 
     this.context.logger.info('Registering REST routes...');
 
+    /**
+     * COLLECTIVE SCHEMA REGISTRATION
+     * WHY: Minimizes registry RTTs by performing a single batch registration for all discovered routes.
+     */
+    const allRequiredSchemas = new Set<string>();
+
     for (const routePath of routes) {
       const Route = await import(routePath);
       const route = new Route.default(this.context);
 
-      // WHY: Warming up the schema cache prevents latency spikes during initial events.
-      await this.publisher.registerSchemas(route.useSchemas);
+      // Collect schemas for batch registration.
+      route.useSchemas.forEach((s: string) => allRequiredSchemas.add(s));
 
       const factory = createFactory();
       const middlewares: Array<ReturnType<typeof factory.createMiddleware>> = [];
@@ -197,6 +222,13 @@ class RestServer {
       this.app.on(route.method, route.path, ...handlers);
 
       this.context.logger.info(`Route registered: [${route.method}] ${route.path}`);
+    }
+
+    // Perform batch registration.
+    const uniqueSchemas = Array.from(allRequiredSchemas);
+    if (uniqueSchemas.length > 0) {
+      this.context.logger.info({ schemas: uniqueSchemas }, 'Batch registering Kafka schemas for REST routes');
+      await this.publisher.registerSchemas(uniqueSchemas);
     }
   }
 
@@ -274,40 +306,57 @@ class RestServer {
    * 3. Binds the Hono application to the target Node.js port.
    */
   public async start(): Promise<ServerType> {
+    if (this.status !== ServerStatus.IDLE) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring start() call as server is not in IDLE state');
+      return this.server;
+    }
+
+    this.status = ServerStatus.STARTING;
+
     const host = config.core.network.host;
     const port = config.core.network.port;
 
-    if (config.core.environment.isProd) {
-      this.rateLimitClient = createClient({ url: config.data.redis.rateLimit });
+    try {
+      if (config.core.environment.isProd) {
+        this.rateLimitClient = createClient({ url: config.data.redis.rateLimit });
 
-      this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Error'));
+        this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Error'));
 
-      await this.rateLimitClient.connect();
-      this.context.logger.info('Connected to Rate Limit Redis (REST)');
+        await this.rateLimitClient.connect();
+        this.context.logger.info('Connected to Rate Limit Redis (REST)');
 
-      this.app.use(
-        '*',
-        rateLimiter({
-          windowMs: 15 * 60 * 1000,
-          max: 500,
-          client: this.rateLimitClient,
-          logger: this.context.logger,
-        }),
-      );
-    }
-
-    // WHY: Use a Promise wrapper to ensure we don't signal 'ready' until the port is successfully bound.
-    this.server = await new Promise<ServerType>((resolve, reject) => {
-      try {
-        const server = serve({ fetch: this.app.fetch, port }, () => resolve(server));
-      } catch (err) {
-        reject(err);
+        this.app.use(
+          '*',
+          rateLimiter({
+            windowMs: 15 * 60 * 1000,
+            max: 500,
+            client: this.rateLimitClient,
+            logger: this.context.logger,
+          }),
+        );
       }
-    });
 
-    this.context.logger.info(`REST Server ready at http://${host}:${port}`);
+      // WHY: Use a Promise wrapper to ensure we don't signal 'ready' until the port is successfully bound.
+      this.server = await new Promise<ServerType>((resolve, reject) => {
+        try {
+          const server = serve({ fetch: this.app.fetch, port }, () => {
+            this.status = ServerStatus.RUNNING;
+            resolve(server);
+          });
+        } catch (err) {
+          this.status = ServerStatus.FAILED;
+          reject(err);
+        }
+      });
 
-    return this.server;
+      this.context.logger.info(`REST Server ready at http://${host}:${port}`);
+
+      return this.server;
+    } catch (error) {
+      this.status = ServerStatus.FAILED;
+      this.context.logger.error(error, 'Failed to start REST server');
+      throw error;
+    }
   }
 
   /**
@@ -315,24 +364,37 @@ class RestServer {
    * WHY: Essential for zero-downtime rolling deploys. Closes connections gracefully and flushes state.
    */
   public async stop(): Promise<void> {
+    if (this.status !== ServerStatus.RUNNING && this.status !== ServerStatus.STARTING) {
+      this.context.logger.warn({ currentStatus: ServerStatus[this.status] }, 'Ignoring stop() call as server is not active');
+      return;
+    }
+
+    this.status = ServerStatus.STOPPING;
     this.context.logger.info('Stopping REST server...');
 
     if (this.server) {
-      if (this.rateLimitClient) {
-        await this.rateLimitClient.quit();
-      }
+      try {
+        if (this.rateLimitClient) {
+          await this.rateLimitClient.quit();
+        }
 
-      return await new Promise<void>((resolve, reject) => {
-        this.server.close((err?: Error) => {
-          if (err) {
-            this.context.logger.error(err, 'Error closing HTTP server');
-            reject(err);
-          } else {
-            this.context.logger.info('REST server stopped successfully');
+        await new Promise<void>((resolve, reject) => {
+          this.server.close((err?: Error) => {
+            if (err) {
+              this.context.logger.error(err, 'Error closing HTTP server');
+              return reject(err);
+            }
             resolve();
-          }
+          });
         });
-      });
+
+        this.status = ServerStatus.STOPPED;
+        this.context.logger.info('REST server stopped successfully');
+      } catch (error) {
+        this.status = ServerStatus.FAILED;
+        this.context.logger.error(error, 'Crash during REST server shutdown');
+        throw error;
+      }
     }
   }
 
