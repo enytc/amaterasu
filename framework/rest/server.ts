@@ -82,22 +82,22 @@ class RestServer {
     // WHY: Hono provides a developer-friendly API similar to Express but with significantly better performance.
     this.app = new Hono();
 
-    this.setupMiddlewares();
+    this.setupStandardMiddlewares();
+    this.setupLoggingMiddleware();
     this.setupBaseRoutes();
   }
 
   /**
-   * setupMiddlewares
+   * setupStandardMiddlewares
    *
-   * Configures the global request processing pipeline.
+   * Configures the global request processing pipeline, isolating functional logic from observability.
    *
    * WHY THE ORDER MATTERS:
    * 1. **Traceability (requestId):** Must be first so ALL subsequent logs/errors have a correlation ID.
    * 2. **Compression:** Should be early to ensure maximum payload optimization for both success and error responses.
    * 3. **Security (secureHeaders):** Must wrap the handlers to ensure defensive headers are always present.
-   * 4. **Logging:** Wrapped around the logic to accurately measure execution duration.
    */
-  private setupMiddlewares(): void {
+  private setupStandardMiddlewares(): void {
     // correlation-id generation for distributed tracing.
     this.app.use('*', requestId({ headerName: 'X-Request-ID' }));
 
@@ -118,28 +118,41 @@ class RestServer {
 
     // Strict request timeouts to prevent resource starvation.
     this.app.use('*', timeout(config.core.environment.timeout));
+  }
 
-    /**
-     * Logging Middleware
-     * HOW: Intercepts the request execution flow to record health metrics and payload metadata.
-     */
+  /**
+   * setupLoggingMiddleware
+   *
+   * Intercepts the request execution flow to record health metrics and payload metadata.
+   *
+   * WHY IT WAS IMPLEMENTED THIS WAY:
+   * 1. **Bottleneck Prevention:** Ensures that JSON payloads are only parsed if the logger level explicitly requires it (debug), saving thousands of CPU cycles in production.
+   * 2. **Audit Trails:** Provides detailed execution time and IP logging for every incoming REST request.
+   */
+  private setupLoggingMiddleware(): void {
     this.app.use('*', async (c: RequestContext, next) => {
       // WHY: Optimize performance by skipping health-check chatter.
       if (c.req.path === '/favicon.ico' || c.req.path === '/healthz') {
         return await next();
       }
 
-      try {
-        const body = await c.req.json().catch(() => ({}));
-        this.context.logger.debug(
-          {
-            headers: maskData(c.req.header()),
-            body: maskData(body),
-          },
-          'Incoming REST Request Payload',
-        );
-      } catch {
-        // Safe-guard against non-JSON or malformed payloads during debug logging.
+      // Defense-in-depth: Only execute costly payload parsing if the logger will actually process it.
+      if (this.context.logger.isLevelEnabled && this.context.logger.isLevelEnabled('debug')) {
+        try {
+          let body = {};
+          if (c.req.header('content-type')?.includes('application/json')) {
+            body = await c.req.json().catch(() => ({}));
+          }
+          this.context.logger.debug(
+            {
+              headers: maskData(c.req.header()),
+              body: maskData(body),
+            },
+            'Incoming REST Request Payload',
+          );
+        } catch {
+          // Safe-guard against non-JSON or malformed payloads during debug logging.
+        }
       }
 
       const start = Date.now();
@@ -169,67 +182,88 @@ class RestServer {
   }
 
   /**
+   * discoverRouteFiles
+   *
+   * Utilizes glob pattern matching to find all dynamic routes for the current gateway.
+   * WHY: Encapsulating the discovery logic makes it easier to mock during tests and clearly separates file system IO.
+   */
+  private async discoverRouteFiles(): Promise<Array<string>> {
+    return await glob(`${process.cwd()}/gateways/${config.gateway.name}/routes/*.ts`);
+  }
+
+  /**
+   * registerKafkaSchemas
+   *
+   * Performs a batch registration of all gathered Avro schemas to the Confluent Schema Registry.
+   * WHY: A single batch operation severely reduces startup latency compared to sequential loop registration.
+   */
+  private async registerKafkaSchemas(schemas: Set<string>): Promise<void> {
+    const uniqueSchemas = Array.from(schemas);
+    if (uniqueSchemas.length > 0) {
+      this.context.logger.info({ schemas: uniqueSchemas }, 'Batch registering Kafka schemas for REST routes');
+      await this.publisher.registerSchemas(uniqueSchemas);
+    }
+  }
+
+  /**
+   * mountRoute
+   *
+   * Programmatically instantiates and binds an individual route file to the Hono instance.
+   *
+   * HOW IT WORKS:
+   * 1. Dynamically imports the route.
+   * 2. Adds its schemas to the global registration pool.
+   * 3. Wraps domain-specific middlewares.
+   * 4. Binds the final controller handler.
+   */
+  private async mountRoute(routePath: string, allRequiredSchemas: Set<string>): Promise<void> {
+    const Route = await import(routePath);
+    const route = new Route.default(this.context);
+
+    // Collect schemas for batch registration.
+    route.useSchemas?.forEach((s: string) => allRequiredSchemas.add(s));
+
+    const factory = createFactory();
+    const middlewares: Array<ReturnType<typeof factory.createMiddleware>> = [];
+
+    // HOW: Map domain-specific middlewares into the Hono execution context.
+    for (const middlewarePath of route.useMiddlewares || []) {
+      const Middleware = await import(middlewarePath);
+      middlewares.push(
+        factory.createMiddleware(async (c, next) => {
+          return await Middleware.default(this.context, c, next);
+        }),
+      );
+    }
+
+    // Final handler assembly: Middleware Chain -> Controller logic.
+    const handlers = factory.createHandlers(...(middlewares as [any]), async (c: RequestContext) => {
+      return await route.handler(this.context, c);
+    });
+
+    this.app.on(route.method, route.path, ...handlers);
+    this.context.logger.info(`Route registered: [${route.method}] ${route.path}`);
+  }
+
+  /**
    * registerRoutes
    *
    * Dynamically bootstaps the REST routing table by discovering route definitions in the gateways folder.
-   *
-   * HOW IT WORKS:
-   * 1. Uses 'glob' to find all .ts files in the target gateway's routes directory.
-   * 2. Dynamically imports each route class and instantiates it with the current Context.
-   * 3. Pre-registers Avro schemas with the Kafka publisher to eliminate warm-up latency.
-   * 4. Injects both global Hono middlewares and domain-specific route middlewares.
    *
    * WHY IT WAS IMPLEMENTED THIS WAY:
    * 1. **Extensibility:** New routes can be added by simply creating a file, with no need to modify the core server logic.
    * 2. **Performance (Schema Priming):** Registering schemas at startup ensures that the first API call to a webhook doesn't suffer from Registry RTT.
    */
   public async registerRoutes(): Promise<void> {
-    const routes: Array<string> = await glob(`${process.cwd()}/gateways/${config.gateway.name}/routes/*.ts`);
-
     this.context.logger.info('Registering REST routes...');
-
-    /**
-     * COLLECTIVE SCHEMA REGISTRATION
-     * WHY: Minimizes registry RTTs by performing a single batch registration for all discovered routes.
-     */
+    const routes = await this.discoverRouteFiles();
     const allRequiredSchemas = new Set<string>();
 
     for (const routePath of routes) {
-      const Route = await import(routePath);
-      const route = new Route.default(this.context);
-
-      // Collect schemas for batch registration.
-      route.useSchemas.forEach((s: string) => allRequiredSchemas.add(s));
-
-      const factory = createFactory();
-      const middlewares: Array<ReturnType<typeof factory.createMiddleware>> = [];
-
-      // HOW: Map domain-specific middlewares into the Hono execution context.
-      for (const middlewarePath of route.useMiddlewares) {
-        const Middleware = await import(middlewarePath);
-        middlewares.push(
-          factory.createMiddleware(async (c, next) => {
-            return await Middleware.default(this.context, c, next);
-          }),
-        );
-      }
-
-      // Final handler assembly: Middleware Chain -> Controller logic.
-      const handlers = factory.createHandlers(...(middlewares as [any]), async (c: RequestContext) => {
-        return await route.handler(this.context, c);
-      });
-
-      this.app.on(route.method, route.path, ...handlers);
-
-      this.context.logger.info(`Route registered: [${route.method}] ${route.path}`);
+      await this.mountRoute(routePath, allRequiredSchemas);
     }
 
-    // Perform batch registration.
-    const uniqueSchemas = Array.from(allRequiredSchemas);
-    if (uniqueSchemas.length > 0) {
-      this.context.logger.info({ schemas: uniqueSchemas }, 'Batch registering Kafka schemas for REST routes');
-      await this.publisher.registerSchemas(uniqueSchemas);
-    }
+    await this.registerKafkaSchemas(allRequiredSchemas);
   }
 
   /**
@@ -296,14 +330,71 @@ class RestServer {
   }
 
   /**
+   * setupDistributedRateLimiter
+   *
+   * Initializes a dedicated Redis connection for the rate limiting store in production.
+   * WHY: Distributed rate limiting is critical in a multi-pod cluster where local memory maps are ineffective.
+   */
+  private async setupDistributedRateLimiter(): Promise<void> {
+    if (!config.core.environment.isProd) return;
+
+    this.rateLimitClient = createClient({
+      url: config.data.redis.rateLimit,
+      socket: {
+        connectTimeout: 10000,
+        keepAlive: true,
+        keepAliveInitialDelay: 5000,
+        reconnectStrategy: (retries: number) => {
+          const delay = Math.min(Math.pow(2, retries) * 50, 5000);
+          const jitter = Math.random() * 0.4 + 0.8;
+          return delay * jitter;
+        },
+      },
+    });
+
+    this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Error'));
+
+    await this.rateLimitClient.connect();
+    this.context.logger.info('Connected to Rate Limit Redis (REST)');
+
+    this.app.use(
+      '*',
+      rateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: 500,
+        client: this.rateLimitClient,
+        logger: this.context.logger,
+      }),
+    );
+  }
+
+  /**
+   * bindServer
+   *
+   * Uses the high-performance Hono Node.js adapter to attach the app to the network interface.
+   * WHY: Wrapping in a Promise guarantees that we don't signal 'RUNNING' until the port is successfully acquired.
+   */
+  private async bindServer(host: string, port: number): Promise<ServerType> {
+    return new Promise<ServerType>((resolve, reject) => {
+      try {
+        const server = serve({ fetch: this.app.fetch, port }, () => {
+          server.removeListener('error', errorHandler);
+          resolve(server);
+        });
+        const errorHandler = (err: Error) => {
+          reject(err);
+        };
+        server.on('error', errorHandler);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  /**
    * start
    *
-   * Triggers the server bootstrap sequence.
-   *
-   * HOW IT WORKS:
-   * 1. In production, initializes a standalone Redis client specifically for the rate-limiting store.
-   * 2. Mounts the distributed rate-limiter middleware globally.
-   * 3. Binds the Hono application to the target Node.js port.
+   * Triggers the server bootstrap sequence, rate limiters, and binds the port.
    */
   public async start(): Promise<ServerType> {
     if (this.status !== ServerStatus.IDLE) {
@@ -312,43 +403,15 @@ class RestServer {
     }
 
     this.status = ServerStatus.STARTING;
-
     const host = config.core.network.host;
     const port = config.core.network.port;
 
     try {
-      if (config.core.environment.isProd) {
-        this.rateLimitClient = createClient({ url: config.data.redis.rateLimit });
+      await this.setupDistributedRateLimiter();
 
-        this.rateLimitClient.on('error', (err) => this.context.logger.error(err, 'Rate Limit Redis Error'));
+      this.server = await this.bindServer(host, port);
 
-        await this.rateLimitClient.connect();
-        this.context.logger.info('Connected to Rate Limit Redis (REST)');
-
-        this.app.use(
-          '*',
-          rateLimiter({
-            windowMs: 15 * 60 * 1000,
-            max: 500,
-            client: this.rateLimitClient,
-            logger: this.context.logger,
-          }),
-        );
-      }
-
-      // WHY: Use a Promise wrapper to ensure we don't signal 'ready' until the port is successfully bound.
-      this.server = await new Promise<ServerType>((resolve, reject) => {
-        try {
-          const server = serve({ fetch: this.app.fetch, port }, () => {
-            this.status = ServerStatus.RUNNING;
-            resolve(server);
-          });
-        } catch (err) {
-          this.status = ServerStatus.FAILED;
-          reject(err);
-        }
-      });
-
+      this.status = ServerStatus.RUNNING;
       this.context.logger.info(`REST Server ready at http://${host}:${port}`);
 
       return this.server;
@@ -372,12 +435,12 @@ class RestServer {
     this.status = ServerStatus.STOPPING;
     this.context.logger.info('Stopping REST server...');
 
-    if (this.server) {
-      try {
-        if (this.rateLimitClient) {
-          await this.rateLimitClient.quit();
-        }
+    try {
+      if (this.rateLimitClient) {
+        await this.rateLimitClient.quit();
+      }
 
+      if (this.server) {
         await new Promise<void>((resolve, reject) => {
           this.server.close((err?: Error) => {
             if (err) {
@@ -387,14 +450,14 @@ class RestServer {
             resolve();
           });
         });
-
-        this.status = ServerStatus.STOPPED;
-        this.context.logger.info('REST server stopped successfully');
-      } catch (error) {
-        this.status = ServerStatus.FAILED;
-        this.context.logger.error(error, 'Crash during REST server shutdown');
-        throw error;
       }
+
+      this.status = ServerStatus.STOPPED;
+      this.context.logger.info('REST server stopped successfully');
+    } catch (error) {
+      this.status = ServerStatus.FAILED;
+      this.context.logger.error(error, 'Crash during REST server shutdown');
+      throw error;
     }
   }
 

@@ -70,8 +70,8 @@ class RedisRateLimitStore implements RateLimitStore {
     const count = results[0] as unknown as number;
     let ttl = results[1] as unknown as number;
 
-    // HOW: Handle new keys (TTL -1) by assigning the window expiration.
-    if (ttl === -1) {
+    // HOW: Handle new keys by assigning the window expiration. We use count === 1 to reduce redundant expire calls, falling back to ttl === -1.
+    if (count === 1 || ttl === -1) {
       await this.client.expire(redisKey, Math.ceil(windowMs / 1000));
       ttl = Math.ceil(windowMs / 1000);
     }
@@ -96,6 +96,20 @@ class RedisRateLimitStore implements RateLimitStore {
  */
 class MemoryRateLimitStore implements RateLimitStore {
   private readonly store = new Map<string, { count: number; reset: number }>();
+  private readonly cleanupInterval: NodeJS.Timeout;
+
+  constructor() {
+    // WHY: Prevent unbounded memory growth by periodically evicting expired IPs.
+    this.cleanupInterval = setInterval(() => {
+      const now = Date.now();
+      for (const [key, record] of this.store.entries()) {
+        if (now > record.reset) {
+          this.store.delete(key);
+        }
+      }
+    }, 60000);
+    this.cleanupInterval.unref(); // Ensure it doesn't prevent process from exiting
+  }
 
   public async get(key: string): Promise<{ count: number; reset: number } | null> {
     const record = this.store.get(key);

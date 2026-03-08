@@ -120,25 +120,20 @@ class GrpcServer implements IGrpcServer {
          */
         const response = await handler(requestContext, call.request, call);
 
+        const duration = Date.now() - startTime;
+
         // Guard: If the call was cancelled while we were processing, don't bother sending the response.
         if (isCancelled) {
+          requestLogger.warn({ duration }, 'gRPC handler succeeded but call was already cancelled');
           return;
         }
 
-        const duration = Date.now() - startTime;
         requestLogger.info({ duration, response: maskData(response) }, 'gRPC handler succeeded');
 
         // Successful callback.
         callback(null, response);
       } catch (error: unknown) {
         const duration = Date.now() - startTime;
-
-        if (isCancelled) {
-          requestLogger.warn({ error, duration }, 'gRPC handler failed but call was already cancelled');
-          return;
-        }
-
-        requestLogger.error({ error, duration }, 'gRPC handler failed');
 
         // Capture the exception in Sentry with rich gRPC-specific context.
         captureException(error, {
@@ -160,6 +155,13 @@ class GrpcServer implements IGrpcServer {
             isCancelled,
           },
         });
+
+        if (isCancelled) {
+          requestLogger.warn({ error, duration }, 'gRPC handler failed but call was already cancelled');
+          return;
+        }
+
+        requestLogger.error({ error, duration }, 'gRPC handler failed');
 
         /**
          * Global Error Standardization
@@ -192,16 +194,68 @@ class GrpcServer implements IGrpcServer {
   }
 
   /**
+   * loadProtoPackage
+   *
+   * Compiles a .proto file into a JavaScript representation using @grpc/proto-loader.
+   * WHY: Extracted to simplify the registerService flow and ensure consistent parsing rules.
+   */
+  private async loadProtoPackage(fullPath: string): Promise<grpc.GrpcObject> {
+    const packageDefinition = await protoLoader.load(fullPath, {
+      keepCase: true,
+      longs: String,
+      enums: String,
+      defaults: true,
+      oneofs: true,
+    });
+    return grpc.loadPackageDefinition(packageDefinition);
+  }
+
+  /**
+   * findServiceDefinition
+   *
+   * Recursively searches the parsed gRPC object tree to find the target service definition.
+   * WHY: Extracted to reduce complexity in the main registration loop.
+   */
+  private findServiceDefinition(grpcObject: any, serviceName: string): grpc.ServiceDefinition<any> | null {
+    for (const key in grpcObject) {
+      if (grpcObject[key] && grpcObject[key].service) {
+        if (key === serviceName) {
+          return grpcObject[key].service;
+        }
+      } else if (typeof grpcObject[key] === 'object') {
+        const found = this.findServiceDefinition(grpcObject[key], serviceName);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * bindHandlers
+   *
+   * Binds the application handlers to the gRPC service definition.
+   * WHY: Isolates the handler wrapping mapping logic.
+   */
+  private bindHandlers(serviceConstructor: grpc.ServiceDefinition<any>, serviceDef: IGrpcService): void {
+    const wrappedHandlers: grpc.UntypedServiceImplementation = {};
+
+    for (const [methodName, originalHandler] of Object.entries(serviceDef.handlers)) {
+      wrappedHandlers[methodName] = this.wrapHandler(methodName, originalHandler);
+    }
+
+    this.server.addService(serviceConstructor, wrappedHandlers);
+  }
+
+  /**
    * registerService
    *
    * Automates the binding of domain services to the gRPC server using .proto definitions.
    *
    * HOW IT WORKS:
    * 1. Iterates through the list of .proto files required by the service.
-   * 2. Uses 'protoLoader' to dynamically parse the SDL.
-   * 3. Recursively searches the loaded package for a service definition matching the 'IGrpcService.name'.
-   * 4. Automatically wraps all handlers with the 'wrapHandler' middleware.
-   * 5. Mounts the combined service and its handlers on the gRPC server.
+   * 2. Uses 'loadProtoPackage' to dynamically parse the SDL.
+   * 3. Uses 'findServiceDefinition' to find matching service.
+   * 4. Uses 'bindHandlers' to wrap and attach the endpoints.
    *
    * WHY IT WAS IMPLEMENTED THIS WAY:
    * 1. **Convention-over-Configuration:** Developers only need to provide the service name and proto paths.
@@ -214,48 +268,14 @@ class GrpcServer implements IGrpcServer {
       const formattedProtoPath = formatToServicePath(protoPath);
       const fullPath = path.join(process.cwd(), `${formattedProtoPath}.proto`);
 
-      // WHY: Standard proto loading options optimized for TypeScript compatibility.
-      const packageDefinition = await protoLoader.load(fullPath, {
-        keepCase: true,
-        longs: String,
-        enums: String,
-        defaults: true,
-        oneofs: true,
-      });
-
-      const grpcObject = grpc.loadPackageDefinition(packageDefinition);
-
-      // Search the parsed object for the Service definition matching the given name.
-      let serviceConstructor: grpc.ServiceDefinition<any> | null = null;
-
-      const findService = (obj: any): grpc.ServiceDefinition<any> | null => {
-        for (const key in obj) {
-          if (obj[key] && obj[key].service) {
-            if (key === serviceDef.name) {
-              return obj[key].service;
-            }
-          } else if (typeof obj[key] === 'object') {
-            const found = findService(obj[key]);
-            if (found) return found;
-          }
-        }
-        return null;
-      };
-
-      serviceConstructor = findService(grpcObject);
+      const grpcObject = await this.loadProtoPackage(fullPath);
+      const serviceConstructor = this.findServiceDefinition(grpcObject, serviceDef.name);
 
       if (!serviceConstructor) {
         throw new Error(`gRPC service definition for ${serviceDef.name} not found in loaded proto ${fullPath}`);
       }
 
-      const wrappedHandlers: grpc.UntypedServiceImplementation = {};
-
-      // HOW: Automatically apply the middleware wrapper to every RPC method.
-      for (const [methodName, originalHandler] of Object.entries(serviceDef.handlers)) {
-        wrappedHandlers[methodName] = this.wrapHandler(methodName, originalHandler);
-      }
-
-      this.server.addService(serviceConstructor, wrappedHandlers);
+      this.bindHandlers(serviceConstructor, serviceDef);
       this.context.logger.info(`Service ${serviceDef.name} registered successfully from ${fullPath}`);
     }
   }
@@ -283,6 +303,7 @@ class GrpcServer implements IGrpcServer {
           this.context.logger.error(err, 'Failed to bind gRPC server');
           return reject(err);
         }
+        this.server.start();
         this.status = ServerStatus.RUNNING;
         this.context.logger.info(`gRPC server running at http://${this.host}:${port}`);
         resolve();
@@ -315,13 +336,58 @@ class GrpcServer implements IGrpcServer {
 }
 
 /**
+ * initializeMemoryDatabase
+ *
+ * Factory helper to conditionally initialize the volatile state store if the service requires it.
+ * WHY: Separating this from createGrpcServer prevents monolithic function growth and isolates conditional Redis logic.
+ */
+async function initializeMemoryDatabase(context: Context, service: IGrpcService): Promise<any> {
+  if (!service.requireMemoryDatabase) {
+    return undefined;
+  }
+
+  const dbName = service.memoryDatabaseName;
+  if (!dbName) {
+    throw new Error(`GrpcService ${service.constructor.name} requires a memory database but memoryDatabaseName is not defined.`);
+  }
+
+  const memoryDatabase = createMemoryDatabase(context, (config.data.redis as any)[dbName]);
+  await memoryDatabase.connect();
+  return memoryDatabase;
+}
+
+/**
+ * initializeDataStreaming
+ *
+ * Factory helper to conditionally initialize the Kafka publisher if the service requires it.
+ * WHY: Modularizing this logic improves readability and correctly scopes Avro schema registrations.
+ */
+async function initializeDataStreaming(context: Context, service: IGrpcService): Promise<any> {
+  if (!service.requireDataStreaming) {
+    return undefined;
+  }
+
+  context.logger.info('Initializing Kafka publisher for gRPC service...');
+  const dataStreaming = await createPublisher(context);
+
+  if (service.useSchemas && service.useSchemas.length > 0) {
+    context.logger.info('Registering Avro schemas...');
+    await dataStreaming.registerSchemas(service.useSchemas);
+    context.logger.info('Schemas registered');
+  }
+
+  await dataStreaming.connectPublisher();
+  return dataStreaming;
+}
+
+/**
  * createGrpcServer
  *
  * High-level orchestration factory to bootstrap the entire gRPC infrastructure.
  *
  * HOW IT WORKS:
  * 1. Dynamically imports the domain-specific gRPC service implementation.
- * 2. Loads system dependencies (DB, Kafka, etc.) based on the service's requirements.
+ * 2. Loads system dependencies (DB, Kafka, etc.) based on the service's requirements using modular helpers.
  * 3. Initializes the 'GrpcServer' and registers the service.
  * 4. Mounts OS signal listeners for zero-downtime shutdowns.
  *
@@ -339,89 +405,49 @@ export const createGrpcServer = async (context: Context): Promise<GrpcServer> =>
 
   context.logger.info('Loading gRPC service implementation...');
 
-  /**
-   * RELECTIVE IMPLEMENTATION LOADING
-   * WHY: Enables us to use the same framework code across dozens of different domain services.
-   */
   const ServiceImpl = await import(path.join(process.cwd(), servicePath));
   const service: IGrpcService = new ServiceImpl.default();
 
   context.logger.info(`gRPC service ${service.constructor.name} loaded successfully`);
 
-  // 1. Initialize general shared dependencies (DB, i18n, etc.) via DI.
   const deps = createDependencies(context);
   context = await deps.load();
-
   context.logger.info('All system dependencies loaded successfully');
 
-  // Connect to Primary Database if required by the business logic.
   if (service.requireDatabase) {
     await context.database?.connect();
   }
 
-  /**
-   * VOLATILE STATE STORE Initialization
-   * WHY: services might need specific Redis databases (Distributed Locking, Caching, etc.).
-   */
-  let memoryDatabase = undefined;
-  if (service.requireMemoryDatabase) {
-    const dbName = service.memoryDatabaseName;
-    if (!dbName) {
-      throw new Error(`GrpcService ${service.constructor.name} requires a memory database but memoryDatabaseName is not defined.`);
-    }
-    // HOW: Dynamically pulls the Redis config matching the requested dbName.
-    memoryDatabase = createMemoryDatabase(context, (config.data.redis as any)[dbName]);
-    await memoryDatabase.connect();
-    context = { ...context, memoryDatabase };
-  }
+  const memoryDatabase = await initializeMemoryDatabase(context, service);
+  if (memoryDatabase) context = { ...context, memoryDatabase };
 
-  /**
-   * DATA STREAMING (Kafka) Initialization
-   * WHY: Events must be published for cross-domain side effects.
-   */
-  let dataStreaming = undefined;
-  if (service.requireDataStreaming) {
-    context.logger.info('Initializing Kafka publisher for gRPC service...');
-    dataStreaming = await createPublisher(context);
-
-    // Register Avro schemas in the Confluent Registry before connecting.
-    if (service.useSchemas && service.useSchemas.length > 0) {
-      context.logger.info('Registering Avro schemas...');
-      await dataStreaming.registerSchemas(service.useSchemas);
-      context.logger.info('Schemas registered');
-    }
-
-    await dataStreaming.connectPublisher();
-    context = { ...context, dataStreaming };
-  }
+  const dataStreaming = await initializeDataStreaming(context, service);
+  if (dataStreaming) context = { ...context, dataStreaming };
 
   const host = config.core.network.host;
   const port = config.core.network.port;
 
-  // Create and configure the server.
   const server = new GrpcServer(context, host, port);
-
-  // Bind the implementation handlers.
   await server.registerService(service);
 
-  /**
-   * Graceful Shutdown Orchestration
-   *
-   * WHY: Critical for Kubernetes deployments to prevent truncated responses or lost Kafka events.
-   */
+  let isShuttingDown = false;
   const gracefulShutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+
     context.logger.info(`Received ${signal}. Starting coordinated gRPC shutdown...`);
 
+    const forceExit = setTimeout(() => {
+      context.logger.error('Shutdown exceeded timeout; forcing process.exit(1)');
+      process.exit(1);
+    }, 10000);
+
     try {
-      // 1. Terminate the listener (stops new ingress).
       await server.stop();
 
-      // 2. Safely flush Kafka buffers.
       if (dataStreaming) {
         await dataStreaming.disconnectPublisher();
       }
-
-      // 3. Clear state store connections.
       if (memoryDatabase) {
         await memoryDatabase.disconnect();
       }
@@ -429,10 +455,10 @@ export const createGrpcServer = async (context: Context): Promise<GrpcServer> =>
         await context.database?.disconnect();
       }
 
-      // 4. Close framework dependencies and flush traces.
       await deps.close();
       await flushErrors();
 
+      clearTimeout(forceExit);
       context.logger.info('gRPC Gateway shutdown successfully completed.');
       process.exit(0);
     } catch (error) {
@@ -441,7 +467,6 @@ export const createGrpcServer = async (context: Context): Promise<GrpcServer> =>
     }
   };
 
-  // Register listeners for OS termination signals.
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 

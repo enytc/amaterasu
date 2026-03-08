@@ -55,16 +55,16 @@ export const createPrismaLoader = <T>(context: Context, modelName: string, keyNa
     /**
      * Re-ordering Logic (Correlation)
      *
-     * HOW: We map the records into a Map object with the keyName as the index.
+     * HOW: We map the records into a Map object with the keyName as the index, converted to String to prevent type mismatch (Int vs String ID).
      * WHY: SQL result order is not guaranteed; we must manually align results with the input 'keys' array to satisfy the DataLoader contract.
      */
-    const recordMap = new Map(records.map((record: any) => [record[keyName], record]));
+    const recordMap = new Map(records.map((record: any) => [String(record[keyName]), record]));
 
     /**
      * Final Mapping
      *
      * WHY: Every key in the input array MUST have a corresponding entry (or null) in the output array.
      */
-    return keys.map((key) => recordMap.get(key) || null);
+    return keys.map((key) => recordMap.get(String(key)) || null);
   });
 };
