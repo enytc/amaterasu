@@ -1108,7 +1108,11 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
    * if Redis or Kafka drop connection exactly as the instance shuts down, we will force a process exit
    * and allow K8s to evict the pod instead of producing a hung zombie service.
    */
+  let isProcessShuttingDown = false;
   const gracefulShutdown = async () => {
+    if (isProcessShuttingDown) return;
+    isProcessShuttingDown = true;
+
     context.logger.info('Shutting down Kafka consumer gracefully...');
     consumer.stopProcessing();
 

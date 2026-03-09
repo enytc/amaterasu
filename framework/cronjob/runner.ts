@@ -1,49 +1,74 @@
+/**
+ * @file runner.ts
+ * @description The Mission-Critical Distributed CronJob Orchestrator.
+ *
+ * This runner coordinates scheduled background maintenance tasks (archival, billing, pruning)
+ * across horizontal Kubernetes replicas. It enforces single-execution boundaries using
+ * distributed Redis Mutex locks, integrates with Sentry for telemetry, and strictly manages
+ * the startup and teardown of dependent infrastructure (Kafka, Postgres).
+ *
+ * WHAT IT SOLVES:
+ * - Race Conditions: Prevents 10 pods from running the same "Daily Billing" job simultaneously via Redis SET NX.
+ * - Zombie Locks: Utilizes strict TTLs on locks to ensure a crashed pod doesn't permanently freeze a schedule.
+ * - Resource Management: Dynamically mounts only the required databases and message buses as defined by the job.
+ * - Observability: Provides deep Sentry check-in context, tracking execution durations and crash telemetry.
+ */
+
 // Application imports
-import config from '@config/configuration'; // Import global configuration.
-import { captureException, createCronJobCheckIn, flushErrors, markCronJobAsFailed, markCronJobAsSuccess, wrapCronJob } from '@framework/dependencies/error-reporter'; // Sentry integration for monitoring.
-import { createMemoryDatabase } from '@framework/dependencies/memory'; // Redis client factory.
-import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Checkpoint helper.
-import { formatToServicePath } from '@framework/helpers/format-service-name'; // Helper for service path resolution.
-import { IKafkaConsumer } from '@framework/interfaces/consumer'; // Interface for Kafka consumer/publisher.
-import { Context } from '@framework/interfaces/context'; // Type definition for the application context.
-import { ICronJob } from '@framework/interfaces/cronjob'; // Interface for the CronJob structure.
-import { IMemoryDatabase } from '@framework/interfaces/memory'; // Interface for Redis/KV store.
-import { createPublisher } from '@framework/kafka/consumer'; // Factory to create Kafka publisher.
-import { createDependencies } from '@shared/dependencies'; // Factory to load shared dependencies.
+// Config provides dynamic connection strings, namespaces, and node identifying metadata.
+import config from '@config/configuration';
+// Sentry wrapper providing explicit CRON observability. Tracks heartbeats, durations, and deep stack traces.
+import { captureException, createCronJobCheckIn, flushErrors, markCronJobAsFailed, markCronJobAsSuccess, wrapCronJob } from '@framework/dependencies/error-reporter';
+// Standardized Redis interface manager for building and connecting robust Memory Databases.
+import { createMemoryDatabase } from '@framework/dependencies/memory';
+// Centralized checkpoint utility used by jobs to resume massive iterations (like SCANs) across crashes.
+import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint';
+// Reflective utility that dynamically maps 'SERVICE_NAME' environment variables to physical directory paths.
+import { formatToServicePath } from '@framework/helpers/format-service-name';
+// Abstraction guaranteeing that the underlying message stream meets core framework compliance.
+import { IKafkaConsumer } from '@framework/interfaces/consumer';
+// The immutable Request Context object flowing through the entire lifecycle of a schedule tick.
+import { Context } from '@framework/interfaces/context';
+// Type enforcing the explicit contract every single CronJob implementation must respect.
+import { ICronJob } from '@framework/interfaces/cronjob';
+// Type structure for interactions with the underlying Redis caching cluster.
+import { IMemoryDatabase } from '@framework/interfaces/memory';
+// Specifically instantiates a Kafka client locked strictly to Producer (emission) capabilities.
+import { createPublisher } from '@framework/kafka/consumer';
+// Injects domain-level repositories and shared internal clients cleanly into the Context.
+import { createDependencies } from '@shared/dependencies';
 
 // Module imports
-import cron, { NodeCron, ScheduledTask, TaskOptions } from 'node-cron'; // Cron scheduling library.
-import path from 'path'; // Node.js path module.
+// The underlying schedule execution engine.
+import cron, { NodeCron, ScheduledTask, TaskOptions } from 'node-cron';
+// Node module to resolve dynamic execution paths regardless of OS.
+import path from 'path';
+// Crypto for generating secure mutex lock identities.
+import { randomUUID } from 'crypto';
 
 /**
  * CronJobRunner
  *
- * Distributed scheduler for periodic background maintenance.
- *
- * HOW IT WORKS:
- * 1. Leverages 'node-cron' for local scheduling.
- * 2. Implements a Redis-backed "Global Mutex" to prevent concurrent execution across the cluster.
- * 3. Integrates with Sentry Cron for observability and heartbeat monitoring.
+ * Implements the state machine for registering, locking, running, and releasing local and distributed schedules.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * 1. **High Availability:** Ensures that even with multiple service replicas, a cron only runs once per tick.
- * 2. **Resilience:** Automatic lock expiration (TTL) prevents "zombie locks" if a pod crashes during execution.
- * 3. **Observability:** Centralizes telemetry for all background jobs, making "silent failures" visible in monitoring.
+ * 1. **Encapsulation:** The underlying `node-cron` library has zero native support for distributed locking.
+ *    This class intercepts the schedule execution boundary to artificially inject the Redis lock.
+ * 2. **Telemetry Enforcement:** Sentry natively supports crons, but requires precise `CheckIn` IDs.
+ *    This class guarantees check-ins are explicitly opened, closed, or marked failed.
  */
-class CronJobRunner {
-  private readonly context: Context; // Application context (logger, db, etc.).
-  private readonly lockingDatabase: IMemoryDatabase; // Dedicated Redis client for distributed locking.
-  private readonly checkpoint: CronJobCheckpoint; // Checkpoint helper for state persistence.
-  private readonly cron: NodeCron; // The (potentially instrumented) cron instance.
-  private jobs: ScheduledTask[] = []; // List of active local cron tasks.
-  private publisher: IKafkaConsumer | null = null; // Kafka publisher instance (singleton per runner).
+export class CronJobRunner {
+  private readonly context: Context; // Framework dependency injection wrapper.
+  private readonly lockingDatabase: IMemoryDatabase; // Redis connection exclusively utilized for Mutex constraints.
+  private readonly checkpoint: CronJobCheckpoint; // Checkpointing API provided to jobs.
+  private readonly cron: NodeCron; // The active scheduling engine.
+  private jobs: ScheduledTask[] = []; // Live registry of all executing local timelines.
+  private publisher: IKafkaConsumer | null = null; // Lazy-loaded singleton Kafka connection.
+  private isShuttingDown = false; // Internal flag to safely block new executions during teardown.
+  private activeExecutions = 0; // State tracker to strictly await running jobs during graceful shutdown.
 
   /**
-   * Initializes the runner with context.
-   *
-   * @param context The application context.
-   * @param lockingDatabase Dedicated Redis client for distributed locking.
-   * @param cron NodeCron instance (instrumented or raw).
+   * constructor
    */
   constructor(context: Context, lockingDatabase: IMemoryDatabase, cron: NodeCron) {
     this.context = context;
@@ -53,261 +78,366 @@ class CronJobRunner {
   }
 
   /**
-   * Schedules a cron job with distributed locking and resource management.
+   * initializeDataStreaming
    *
-   * @param job The cron job definition.
+   * Dynamically loads the Kafka Producer if the specific job declares `requireDataStreaming: true`.
+   *
+   * WHY IT IS ISOLATED:
+   * Decouples the inherently heavy TCP connection mapping from the main logic flow. Keeps memory low
+   * for jobs that strictly perform SQL sweeps without emitting downstream events.
    */
-  public async schedule(job: ICronJob) {
-    // Validate the cron syntax to prevent runtime crashes.
-    const cronValidation = this.cron.validate(job.schedule);
+  private async initializeDataStreaming(job: ICronJob): Promise<void> {
+    if (!job.requireDataStreaming) return;
 
-    if (!cronValidation) {
-      const errorMessage = `Invalid cron schedule: ${job.schedule}`;
+    // GUARANTEE SINGLETON: Prevent redundant Kafka initialization if multiple jobs share a runner.
+    if (this.publisher) {
+      return;
+    }
+
+    this.context.logger.info('Initializing Kafka publisher for CronJob emissions...');
+    this.publisher = await createPublisher(this.context);
+
+    // WHY: Priming schemas before the first job execution significantly prevents timeout cascades on initial bursts.
+    if (job.useSchemas && job.useSchemas.length > 0) {
+      this.context.logger.info('Pre-registering Avro schemas...');
+      await this.publisher.registerSchemas(job.useSchemas);
+    }
+
+    await this.publisher.connectPublisher();
+    this.context.logger.info('Kafka publisher formally connected and ready for CronJob usage');
+  }
+
+  /**
+   * executeJob
+   *
+   * The explicit execution boundary inside the lock.
+   *
+   * WHAT IT PROTECTS FROM:
+   * Wraps the domain logic (`await job.handler`) in strict try/catch bindings. Even if the domain logic
+   * aggressively throws native unhandled promises, this wrapper traps them to ensure Sentry metrics record
+   * a precise failure state, preventing silent unmonitored drop-outs.
+   */
+  private async executeJob(job: ICronJob, checkInId: string, lockKey: string): Promise<void> {
+    try {
+      // Pass execution control entirely to the domain layer.
+      await job.handler({
+        ...this.context,
+        dataStreaming: this.publisher || undefined,
+        cronJobCheckpoint: this.checkpoint,
+      });
+
+      markCronJobAsSuccess(job.constructor.name, checkInId);
+      this.context.logger.info('CronJob execution completed flawlessly.');
+    } catch (error) {
+      this.context.logger.error(error, 'Catastrophic error occurred within the CronJob domain logic boundary.');
+
+      markCronJobAsFailed(job.constructor.name, checkInId);
+
+      const errorID = captureException(error, {
+        transactionName: `Cronjob: ${job.constructor.name}`,
+        tags: {
+          cron_job: job.constructor.name,
+          schedule: job.schedule,
+        },
+        contexts: {
+          'Execution Details': {
+            whatsHappening: 'The scheduled cron job handler crashed mid-execution.',
+            expectedOutcome: 'The domain handler should execute flawlessly, persisting state and yielding cleanly.',
+            possibleCauses: '1. Domain logic unhandled exception. 2. Kafka/Redis/Postgres timeouts.',
+          },
+        },
+        extra: {
+          lockKey,
+          hasCheckInId: !!checkInId,
+        },
+      });
+
+      this.context.logger.error({ error_id: errorID }, 'Cron failure explicitly registered with Error Reporter');
+    }
+  }
+
+  /**
+   * schedule
+   *
+   * Orchestrates the scheduling of a specific job with distributed locking.
+   *
+   * HOW IT WORKS:
+   * 1. Validates the native cron syntax to prevent runtime string parsing crashes.
+   * 2. Initializes the Kafka Stream (if required by the job contract).
+   * 3. Wraps the execution block within a strict `SET NX` Redis mutex loop.
+   */
+  public async schedule(job: ICronJob): Promise<void> {
+    const isValidCron = this.cron.validate(job.schedule);
+    if (!isValidCron) {
+      const errorMessage = `CRITICAL FAILURE: Invalid cron schedule format detected: [${job.schedule}]`;
       this.context.logger.error(errorMessage);
       throw new Error(errorMessage);
     }
 
     const options: TaskOptions = {
-      name: config.core.service.name, // Identify the job in monitors.
-      timezone: job.timezone, // Respect organizational timezone requirements.
-      noOverlap: job.noOverlap, // Local overlap prevention within this pod.
+      name: config.core.service.name,
+      timezone: job.timezone,
+      noOverlap: job.noOverlap,
     };
 
-    // Initialize Kafka Publisher if data streaming is required.
-    // WHY: We create it as a singleton per runner to maintain persistent connections and reduce overhead.
-    if (job.requireDataStreaming) {
-      this.context.logger.info('Initializing Kafka publisher...');
-      this.publisher = await createPublisher(this.context);
-
-      // Register Avro schemas for schema registry compliance.
-      await this.publisher.registerSchemas(job.useSchemas);
-
-      // Connect to the cluster.
-      await this.publisher.connectPublisher();
-      this.context.logger.info('Kafka publisher connected');
-    }
+    await this.initializeDataStreaming(job);
 
     /**
-     * Local Handler Wrapper
-     * Manages distributed locking and observability for every tick.
+     * Job Execution Tick
+     * This closure represents a single execution of the scheduled event (e.g. exactly 11 PM).
      */
     const jobHandler = async () => {
-      // Enrich logger for traceability.
-      this.context.logger = this.context.logger.child({
-        cron_job_name: job.constructor.name,
-        cron_job_schedule: job.schedule,
-        cron_job_timezone: job.timezone,
-        cron_job_no_overlap: job.noOverlap,
-      });
-
-      // Distributed Locking Strategy:
-      // USAGE: Uses a dedicated Redis DB to ensure exactly-once execution across horizontal replicas.
-      const lockKey = `cron:lock:${job.constructor.name}`;
-      const lockTTL = 30 * 60; // 30 minutes safe margin before auto-release.
+      // STATE ENFORCEMENT: Immediately track the execution tick to prevent the pod from tearing down mid-flight.
+      // WHY: If we don't increment this before the first 'await', a SIGTERM could trigger stopAll(), see 0 active executions,
+      // and forcefully destroy the database connections right while we are negotiating the Mutex.
+      this.activeExecutions++;
 
       try {
-        // Attempt to acquire lock (SET NX).
-        const acquired = await this.lockingDatabase.getConnection().set(lockKey, 'locked', {
-          NX: true,
-          EX: lockTTL,
-        });
-
-        if (!acquired) {
-          this.context.logger.info('Job skipped: Lock held by another instance.');
+        // SHUTDOWN GUARD: Do not attempt to acquire locks or run logic if the pod is being evicted.
+        if (this.isShuttingDown) {
+          this.context.logger.warn(`Skipping schedule tick for ${job.constructor.name} due to active shutdown signal.`);
           return;
         }
-      } catch (error) {
-        // FAIL-SAFE: If the locking database is down, we skip the job to prevent potential duplicate processing disasters.
-        this.context.logger.error(error, 'Failed to acquire distributed lock. Skipping job for safety.');
-        return;
-      }
 
-      this.context.logger.info('Lock acquired. Running job...');
-
-      // Notify Sentry: Start job session.
-      const checkInId = createCronJobCheckIn(job.constructor.name);
-
-      try {
-        // Execute domain logic.
-        await job.handler({
-          ...this.context,
-          dataStreaming: this.publisher || undefined,
-          cronJobCheckpoint: this.checkpoint,
+        this.context.logger = this.context.logger.child({
+          cron_job_name: job.constructor.name,
+          cron_job_schedule: job.schedule,
+          cron_job_timezone: job.timezone,
         });
 
-        // Notify Sentry: Successful completion.
-        markCronJobAsSuccess(job.constructor.name, checkInId);
-        this.context.logger.info('Job completed successfully');
-      } catch (error) {
-        this.context.logger.error(error, 'An error occurred inside the job');
+        // DISTRIBUTED MUTEX
+        // Creates a mathematically unique lock key guaranteeing single-execution across all horizontal pods.
+        const lockKey = `cron:lock:${job.constructor.name}`;
+        // WHY: A 30-minute lock protects against "zombie locks". If the pod OOMs or is SIGKILL'd, the lock dissolves
+        // automatically, allowing the next schedule tick to succeed.
+        const lockTTL = 30 * 60;
+        // WHY: Generates a cryptographically unique identifier for this specific execution attempt.
+        const lockIdentity = randomUUID();
 
-        // Notify Sentry: Execution failure.
-        markCronJobAsFailed(job.constructor.name, checkInId);
-
-        // Capture rich telemetry for the failure.
-        const errorID = captureException(error, {
-          transactionName: `Cronjob: ${job.constructor.name}`,
-          tags: {
-            cron_job: job.constructor.name, // HOW: Adds a tag for the cron job name. WHY: To allow filtering and searching for errors related to specific jobs in Sentry.
-            schedule: job.schedule, // HOW: Adds a tag for the cron job schedule. WHY: To provide additional context about the job's configuration.
-          },
-          contexts: {
-            'Execution Details': {
-              whatsHappening: 'The node-cron execution wrapper caught an exception either because the job handler crashed or the distributed Redis locking mechanism failed.',
-              expectedOutcome:
-                'The scheduled cron job should have successfully acquired the distributed lock, fully executed its background batch logic, explicitly reported a success check-in back to Sentry, and gracefully released the lock.',
-              possibleCauses: '1. The background job logic threw an unhandled error. 2. Redis connection failed. 3. Database timeout.',
-            },
-          },
-          extra: {
-            lockKey, // HOW: Includes the lock key in the metadata. WHY: Helps identify which job's lock failed.
-            hasCheckInId: !!checkInId, // HOW: Boolean flag for check-in existence. WHY: Confirms if Sentry session was active.
-          },
-        });
-        this.context.logger.error({ error_id: errorID }, 'Error sent to error reporter');
-      } finally {
-        // Lock Release: Always attempt to release even if execution failed.
-        // If release fails, TTL will eventually clear it.
         try {
-          await this.lockingDatabase.getConnection().del(lockKey);
-          this.context.logger.debug('Distributed lock released');
-        } catch (releaseError) {
-          this.context.logger.warn(releaseError, 'Failed to release distributed lock');
+          const acquired = await this.lockingDatabase.getConnection().set(lockKey, lockIdentity, {
+            NX: true,
+            EX: lockTTL,
+          });
+
+          if (!acquired) {
+            this.context.logger.info('Execution skipped: Distributed Mutex held by parallel replica instance.');
+            return;
+          }
+        } catch (redisError) {
+          // FAIL-SAFE: If Redis is offline, we fundamentally cannot guarantee exactly-once execution.
+          // It is mathematically safer to skip a run (data is delayed) than to run it concurrently (data is corrupted/duplicated).
+          this.context.logger.error(redisError, 'Failed to acquire distributed lock. Intentionally skipping job for safety.');
+          return;
         }
+
+        try {
+          // SECONDARY SHUTDOWN GUARD: Check again in case SIGTERM arrived precisely during the Redis network round-trip.
+          if (this.isShuttingDown) {
+            this.context.logger.warn(`Shutdown signal received during lock acquisition. Aborting execution.`);
+            return;
+          }
+
+          this.context.logger.info('Distributed Mutex acquired. Initiating job context...');
+          const checkInId = createCronJobCheckIn(job.constructor.name);
+
+          await this.executeJob(job, checkInId, lockKey);
+        } finally {
+          /**
+           * ATOMIC MUTEX RELEASE
+           * Regardless of domain failure, successful execution, or transient throws, the mutex MUST be actively released
+           * at the end of the tick. This drastically frees up Redis RAM and allows immediate subsequent ticks.
+           *
+           * WHAT IT PROTECTS FROM (The Zombie Lock Race Condition):
+           * If `executeJob` takes longer than 30 minutes, the TTL automatically expires and a DIFFERENT pod acquires the lock.
+           * If we blindly ran `.del()`, we would delete the OTHER pod's lock. By using an atomic Lua script, we assert
+           * that we only delete the lock if the value still matches our unique `lockIdentity`.
+           */
+          try {
+            const releaseScript = `
+              if redis.call("get", KEYS[1]) == ARGV[1] then
+                return redis.call("del", KEYS[1])
+              else
+                return 0
+              end
+            `;
+
+            const result = await this.lockingDatabase.getConnection().eval(releaseScript, {
+              keys: [lockKey],
+              arguments: [lockIdentity],
+            });
+
+            if (result === 1) {
+              this.context.logger.debug('Distributed Mutex released explicitly');
+            } else {
+              this.context.logger.warn('Distributed Mutex expiration detected. Lock was already released or acquired by another replica.');
+            }
+          } catch (releaseError) {
+            this.context.logger.warn(releaseError, 'Failed to explicitly execute atomic Mutex release (TTL will handle it)');
+          }
+        }
+      } finally {
+        this.activeExecutions--; // Strictly release the local pod execution lock at the absolute end of the tick.
       }
     };
 
-    // Instantiate schedule via node-cron.
     const scheduledJob = this.cron.schedule(job.schedule, jobHandler, options);
     this.jobs.push(scheduledJob);
 
-    this.context.logger.info(`Job scheduled with schedule: ${job.schedule}`);
-    this.context.logger.debug({ options: { timezone: options.timezone, noOverlap: options.noOverlap } }, 'Cron job advanced options');
+    this.context.logger.info(`Job actively registered with schedule constraint: ${job.schedule}`);
   }
 
   /**
-   * Starts all scheduled local tasks.
+   * startAll
+   * WHY: Exposes a manual trigger hook over all registered sequences, allowing delayed initialization.
    */
   public startAll(): void {
     this.jobs.forEach((job) => {
       try {
         job.start();
       } catch (error) {
-        this.context.logger.error(error, 'Error starting job');
+        this.context.logger.error(error, 'Fatal error triggering internal job process');
       }
     });
-
-    this.context.logger.info('All cron jobs started');
+    this.context.logger.info('All cron jobs formally started within the Node process.');
   }
 
   /**
-   * Stops all tasks and releases network resources.
+   * stopAll
+   *
+   * HOW: Flips the shutdown sentinel, commands node-cron to halt, safely drains active executions, and severs TCP egress lines.
    */
   public async stopAll(): Promise<void> {
+    this.isShuttingDown = true;
+
     this.jobs.forEach((job) => {
       job.stop();
     });
 
-    if (this.publisher) {
-      await this.publisher.disconnectPublisher();
-      this.context.logger.info('Kafka publisher disconnected');
+    if (this.activeExecutions > 0) {
+      this.context.logger.info(`Waiting for ${this.activeExecutions} active cron execution(s) to finish cleanly...`);
+      // ACTIVE DRAIN: Loop and hold the teardown sequence until the domain logic finishes,
+      // preventing "Connection Terminated" crashes during mid-flight SQL queries.
+      while (this.activeExecutions > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      this.context.logger.info('All active mid-flight job executions successfully drained.');
     }
 
-    this.context.logger.info('All cron jobs stopped');
+    if (this.publisher) {
+      await this.publisher.disconnectPublisher();
+      this.context.logger.info('Kafka egress connections forcefully terminated.');
+    }
+
+    this.context.logger.info('All active cron jobs halted.');
   }
+}
+/**
+ * createMemoryDatabaseForCron
+ *
+ * Factory utility to initialize any auxiliary Redis states requested dynamically by the cron implementation.
+ */
+async function createMemoryDatabaseForCron(context: Context, cronJob: ICronJob): Promise<IMemoryDatabase | undefined> {
+  if (!cronJob.requireMemoryDatabase) {
+    return undefined;
+  }
+
+  const dbName = cronJob.memoryDatabaseName;
+  if (!dbName) {
+    throw new Error(`CronJob ${cronJob.constructor.name} requires a memory database but 'memoryDatabaseName' contract is undefined.`);
+  }
+
+  const memoryDatabase = createMemoryDatabase(context, config.data.redis[dbName as keyof typeof config.data.redis]);
+  await memoryDatabase.connect();
+
+  return memoryDatabase;
 }
 
 /**
- * createCronJobRunner Factory
+ * createCronJobRunner
  *
- * Bootstraps the runner by dynamically loading the target job and initializing dependencies.
+ * Bootstraps the runner by dynamically loading the target job and precisely mapping dependencies.
  *
  * HOW IT WORKS:
- * 1. Resolves the job class file based on the service name.
- * 2. Connects to mandatory and job-requested databases.
- * 3. Wraps the scheduler in Sentry instrumentation.
- * 4. Configures process-level signal listeners for graceful shutdown.
+ * 1. Reflectively analyzes 'SERVICE_NAME' to locate the job path.
+ * 2. Injects the shared SQL database and primary Checkpoint cache.
+ * 3. Mounts rigid OS signal listeners to guarantee safe Mutex release prior to container eviction.
  */
 export const createCronJobRunner = async (context: Context): Promise<CronJobRunner> => {
   const serviceName = config.core.service.name;
   const servicePath = formatToServicePath(serviceName);
 
-  context.logger.info('Loading cron job...');
+  context.logger.info('Analyzing environment constraints and loading scheduled cron job...');
 
-  // Dynamically load the cron job class.
   const CronJob = await import(path.join(process.cwd(), servicePath));
   const cronJob: ICronJob = new CronJob.default();
 
-  context.logger.info(`Cron job ${cronJob.constructor.name} loaded successfully`);
+  context.logger.info(`CronJob reflection complete: ${cronJob.constructor.name} loaded`);
 
-  // Initialize shared system dependencies.
   const deps = createDependencies(context);
   context = await deps.load();
+  context.logger.info('Primary system dependencies mapped');
 
-  context.logger.info('All system dependencies loaded successfully');
-
-  // Connect to Prisma if required.
   if (cronJob.requireDatabase) {
     await context.database?.connect();
   }
 
-  // Connect to Redis for distributed locking.
+  // A dedicated Redis connection is absolutely mandatory to maintain the integrity of the Mutex locks.
   const lockingDatabase = createMemoryDatabase(context, config.data.redis.cronjobs);
   await lockingDatabase.connect();
 
-  // Connect to Redis for job state management (checkpointing).
-  let memoryDatabase: IMemoryDatabase | undefined;
-  if (cronJob.requireMemoryDatabase) {
-    const dbName = cronJob.memoryDatabaseName;
-
-    if (!dbName) {
-      throw new Error(`CronJob ${cronJob.constructor.name} requires a memory database but memoryDatabaseName is not defined.`);
-    }
-
-    memoryDatabase = createMemoryDatabase(context, config.data.redis[dbName as keyof typeof config.data.redis]);
-    await memoryDatabase.connect();
-
+  const memoryDatabase = await createMemoryDatabaseForCron(context, cronJob);
+  if (memoryDatabase) {
     context = { ...context, memoryDatabase };
   }
 
-  // Instrument node-cron with Sentry.
+  // Instrument native cron with Sentry heartbeat metrics
   const cronWithCheckIn = wrapCronJob(cron);
 
   const cronJobRunner = new CronJobRunner(context, lockingDatabase, cronWithCheckIn);
 
-  // Schedule the specific job.
   await cronJobRunner.schedule(cronJob);
 
   /**
-   * Graceful Shutdown Handler
-   * WHY: Prevents data corruption by allowing current batch items to potentially finish or release locks.
+   * GRACEFUL SHUTDOWN Orchestration
+   *
+   * WHAT IT PROTECTS FROM:
+   * Hard crashes. Binds a 15s timer guarantee. Flushes active Kafka Producer memory, disconnects
+   * Prisma pools, and explicitly transmits pending Sentry metrics before the Pod vanishes.
    */
-  const gracefulShutdown = async () => {
-    context.logger.info('Shutting down CronJob runner gracefully...');
+  let isProcessShuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (isProcessShuttingDown) return;
+    isProcessShuttingDown = true;
+
+    context.logger.info(`Intercepted system signal: ${signal}. Commencing CronJob safe teardown...`);
+
+    const forceExit = setTimeout(() => {
+      context.logger.error('Teardown limits exceeded. Triggering strict process termination.');
+      process.exit(1);
+    }, 15000);
 
     try {
       await cronJobRunner.stopAll();
+
       await lockingDatabase.disconnect();
-      if (memoryDatabase) {
-        await memoryDatabase.disconnect();
-      }
-      if (cronJob.requireDatabase) {
-        await context.database?.disconnect();
-      }
+      if (memoryDatabase) await memoryDatabase.disconnect();
+      if (cronJob.requireDatabase) await context.database?.disconnect();
+
       await deps.close();
-      await flushErrors(); // Ensure Sentry events are sent.
+      await flushErrors(); // Ensure Sentry records the shutdown event cleanly
 
-      context.logger.info('CronJob runner shutdown complete');
+      clearTimeout(forceExit);
+      context.logger.info('CronJob Runner successfully unbound and cleanly terminated.');
+      process.exit(0);
     } catch (error) {
-      context.logger.error(error, 'Error while stopping jobs');
+      context.logger.error(error, 'Fatal structural crash detected during runner teardown');
+      process.exit(1);
     }
-
-    process.exit(0);
   };
 
-  // Register OS listeners.
-  process.on('SIGINT', gracefulShutdown);
-  process.on('SIGTERM', gracefulShutdown);
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
   return cronJobRunner;
 };
