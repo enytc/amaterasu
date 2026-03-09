@@ -79,14 +79,15 @@ export class TransactionImplementation extends Implementation<Context> {
    * **Performance:** Pagination prevents the system from attempting to load thousands of records into memory at once.
    */
   async getTransactions(params: GetTransactionsRequest): Promise<TransactionResponse[]> {
-    this.context.logger.debug(params, 'Getting transactions');
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
       // WHY: Returns an empty list for unauthenticated requests to maintain safety.
+      this.context.logger.warn('Attempted to retrieve transaction history without an authenticated session, returning empty set.');
       return [];
     }
+
+    this.context.logger.info({ userId, limit: params.limit, offset: params.offset }, 'Initiating user transaction history retrieval...');
 
     const transactions = await this.prisma.transactions.findMany({
       where: {
@@ -98,6 +99,8 @@ export class TransactionImplementation extends Implementation<Context> {
         createdAt: 'desc', // HOW: Ensures the most recent transactions are shown first.
       },
     });
+
+    this.context.logger.info({ userId, retrievedCount: transactions.length }, 'User transaction history successfully retrieved from database');
 
     return transactions.map((transaction) => ({
       ...transaction,

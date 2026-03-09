@@ -95,17 +95,20 @@ export class KYCImplementation extends Implementation<Context> {
    * **Stateful Resume:** By saving the session state, we ensure that if a user drops off, we can retrieve their progress.
    */
   public async createKYCSession(params: Record<string, any>): Promise<CreateKYCSessionResponse> {
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, createKYCSessionValidation, params)) as CreateKYCSessionInput;
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
       // WHY: KYC is inherently tied to a specific physical user.
-      this.context.logger.error('Attempted to create KYC session without an authenticated user');
+      this.context.logger.error('Attempted to create KYC session without an authenticated session.');
       return { success: false };
     }
 
-    this.context.logger.info({ userId }, 'Processing KYC session creation');
+    this.context.logger.info({ userId }, 'Initiating KYC identity verification session creation pipeline...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw KYC session creation parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, createKYCSessionValidation, params)) as CreateKYCSessionInput;
+
+    this.context.logger.info({ userId }, 'KYC parameters validated. Checking database for existing Terms of Service records...');
 
     // 1. Check for existing progress.
     const existingKYC = await this.prisma.kYCs.findUnique({
@@ -116,17 +119,21 @@ export class KYCImplementation extends Implementation<Context> {
     // 2. Identity Session Generation.
     if (!this.context.identityProvider) {
       // WHY: Throw error as this is a configuration failure that requires dev/ops attention.
+      this.context.logger.error('Critical dependency missing: Identity provider is not initialized in context.');
       throw new Error('Identity provider not available in context');
     }
 
+    this.context.logger.info({ userId }, 'Requesting secure enrollment session from Identity provider...');
     const response = await this.context.identityProvider.createSession(userId);
+    this.context.logger.info({ userId, sessionId: response.sessionId }, 'Identity provider successfully generated verification session');
 
     // 3. ToS Navigation Generation.
     let tosLink = existingKYC?.tosLink;
     if (!tosLink) {
-      this.context.logger.info({ userId }, 'Requesting new ToS link from Bridge');
+      this.context.logger.info({ userId }, 'No existing Terms of Service link found. Requesting new ToS link from Payment Rails provider...');
 
       if (!this.context.paymentRailsProvider) {
+        this.context.logger.error('Critical dependency missing: Payment Rails provider is not initialized in context.');
         throw new Error('Payment Rails provider not available in context');
       }
 
@@ -136,15 +143,19 @@ export class KYCImplementation extends Implementation<Context> {
       });
 
       if (!tosResponse || !tosResponse.url) {
-        this.context.logger.error({ userId, tosResponse }, 'Failed to retrieve a valid ToS link from provider');
+        this.context.logger.error({ userId, tosResponse }, 'Payment Rails provider failed to return a valid ToS URL');
         throw new Error('Failed to retrieve a valid ToS link from provider');
       }
 
       tosLink = tosResponse.url;
+      this.context.logger.info({ userId }, 'Successfully acquired new Terms of Service link from provider');
+    } else {
+      this.context.logger.info({ userId }, 'Reusing previously generated Terms of Service link from database.');
     }
 
     // 4. Persistence.
     // WHY: We MUST track 'sessionId' locally to verify incoming webhooks later.
+    this.context.logger.info({ userId }, 'Persisting generated session state and ToS links to database...');
     await this.prisma.kYCs.upsert({
       where: { userId },
       create: {
@@ -167,8 +178,8 @@ export class KYCImplementation extends Implementation<Context> {
       tosLink = url.toString();
     }
 
-    this.context.logger.info({ userId }, 'KYC session successfully created and record updated');
-    this.context.logger.debug({ userId, sessionId: response.sessionId, sessionToken: maskData(response.sessionToken) }, 'Detailed KYC record update info');
+    this.context.logger.info({ userId }, 'KYC session creation completely finalized and state saved to database');
+    this.context.logger.debug({ userId, sessionId: response.sessionId, sessionToken: maskData(response.sessionToken) }, 'Detailed KYC output metadata');
 
     return {
       success: true,
@@ -191,14 +202,19 @@ export class KYCImplementation extends Implementation<Context> {
    * WHY: Proof of agreement is a hard blocker for moving funds; this persistence is critical for audit trials.
    */
   public async saveSignedAgreement(params: Record<string, any>): Promise<SaveSignedAgreementResponse> {
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, saveSignedAgreementValidation, params)) as SaveSignedAgreementInput;
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
-      this.context.logger.error('Attempted to save signed agreement without an authenticated user');
+      this.context.logger.error('Attempted to save a signed legal agreement without an authenticated session.');
       return { success: false };
     }
+
+    this.context.logger.info({ userId }, 'Initiating persistence of signed legal agreement...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw signed agreement parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, saveSignedAgreementValidation, params)) as SaveSignedAgreementInput;
+
+    this.context.logger.info({ userId }, 'Agreement ID format validated, executing database update...');
 
     // HOW: Standard Prisma update to the core KYC state.
     await this.prisma.kYCs.update({
@@ -208,8 +224,7 @@ export class KYCImplementation extends Implementation<Context> {
       },
     });
 
-    this.context.logger.info({ userId }, 'Signed agreement ID successfully saved');
-    this.context.logger.debug({ userId, signedAgreementId: maskData(validatedParams.signedAgreementId) }, 'Detailed signed agreement save info');
+    this.context.logger.info({ userId }, 'Signed legal agreement ID successfully bound to user record in database');
 
     return {
       success: true,

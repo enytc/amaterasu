@@ -100,7 +100,7 @@ export class Database implements IDatabase {
 
     // Forward errors.
     this.prisma.$on('error', (e) => {
-      this.context.logger.error(new Error(e.message), 'Prisma Database Error');
+      this.context.logger.error({ err: new Error(e.message) }, 'Prisma Database Error');
     });
 
     // Forward info.
@@ -133,7 +133,7 @@ export class Database implements IDatabase {
       this.context.logger.info('Database connection established successfully');
     } catch (error) {
       // FAIL-FAST: Prevent the service from starting if the DB is unreachable.
-      this.context.logger.error(error, 'Fatal: Failed to establish database connection');
+      this.context.logger.error({ err: error }, 'Fatal: Failed to establish database connection');
       throw error;
     }
   }
@@ -154,7 +154,7 @@ export class Database implements IDatabase {
       this.isConnected = false;
       this.context.logger.info('Database connection closed gracefully');
     } catch (error) {
-      this.context.logger.error(error, 'Error while closing database connection');
+      this.context.logger.error({ err: error }, 'Error while closing database connection');
       throw error;
     }
   }
@@ -181,7 +181,7 @@ export class Database implements IDatabase {
       await this.prisma.$queryRaw`SELECT 1`;
       return true;
     } catch (error) {
-      this.context.logger.error(error, 'Database health check failed');
+      this.context.logger.error({ err: error }, 'Database health check failed');
       return false;
     }
   }

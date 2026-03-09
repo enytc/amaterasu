@@ -254,7 +254,7 @@ export default class ArchiveConsumerEventsCronJob implements ICronJob {
 
       context.logger.info({ processedCount, skippedCount }, 'Archival job finished successfully');
     } catch (error) {
-      context.logger.error(error, 'Critical error during consumer events archival');
+      context.logger.error({ err: error }, 'Critical error during consumer events archival');
       // We don't re-throw here because we want the runner to gracefully handle the failure
       // and let the next schedule tick try again from the last saved cursor.
     }

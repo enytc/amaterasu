@@ -61,11 +61,16 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
    * @returns Downstream message with blockchain details.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
+    const userId = payload.metadata['user_id'] as string;
+    context.logger.info({ userId }, 'Initiating external provider account blockchain wallet provisioning sequence...');
+
     // Log the initiation of the blockchain creation process.
-    context.logger.debug({ payload: maskData(payload) }, 'Creating account blockchain wallet...');
+    context.logger.debug({ payload: maskData(payload) }, 'Raw create account blockchain wallet request received');
 
     // Destructure necessary IDs and types from the payload.
     const { accountWalletId, type } = payload.payload;
+
+    context.logger.info({ userId, accountWalletId }, 'Executing CreateBlockchainWallet gRPC request to external provider...');
 
     // Await the singleton client. This is extremely fast after the first message.
     const client = await clientPromise;
@@ -76,8 +81,13 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
       external_id: accountWalletId, // Map our local ID to the provider's external reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 0 for ACCOUNT, 1 for VAULT in the current proto definition.
       kms_type: 0, // KMS_ACCOUNT: Specifies that this wallet should use the account-level KMS key.
-      user_id: payload.metadata.user_id, // Ensure cryptographic linkage to the specific user.
+      user_id: userId, // Ensure cryptographic linkage to the specific user.
     });
+
+    context.logger.info(
+      { userId, accountWalletId, providerId: wallet.id, network: wallet.network },
+      'External provider successfully provisioned the account blockchain wallet. Forwarding to local update phase.',
+    );
 
     // Return the response to update the local record with the new blockchain information.
     return {

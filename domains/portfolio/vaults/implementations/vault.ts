@@ -6,6 +6,7 @@ import { Implementation, ImplementationMode } from '@framework/interfaces/implem
 // Module imports
 // Centralized validation logic for cross-protocol consistency
 import { validateInput, ValidatorMode } from '@framework/dependencies/validator'; // WHY: Sanitize inputs for GraphQL or gRPC consumers.
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Mask sensitive data before logging.
 // Prisma-generated types for database-level type safety
 import { PrismaClient, StrategyType, Vaults, VaultStatus, VaultStrategyType } from '@prisma/client'; // WHY: Ensure strict schema adherence in business logic.
 // Modern date and time utilities for UTC precision
@@ -106,15 +107,18 @@ export class VaultImplementation extends Implementation<Context> {
 
     if (!userId) {
       // WHY: Business rule—investment tiers require a verified user identity.
+      this.context.logger.error('Attempted to create a vault without an authenticated session.');
       throw new Error('User authentication is required for vault creation');
     }
 
-    // HOW: Logging the request payload for audit traceability (filtered by the logger's privacy level).
-    this.context.logger.debug({ userId, params }, 'Creating vault record...');
+    this.context.logger.info({ userId }, 'Initiating secure investment vault creation sequence...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw vault creation parameters received');
 
     // 1. Validation Logic.
     // HOW IT WORKS: Strictly enforces business rules using the domain-specific Zod schema.
     const validatedParams = await validateInput(ValidatorMode.GraphQL, CreateVaultValidation, params);
+
+    this.context.logger.info({ userId, strategy: validatedParams.strategy }, 'Vault parameters validated, querying master strategy configuration...');
 
     // WHY: We must resolve the 'strategyId' (master record) to link the vault to specific rebalancing parameters.
     const strategyRecord = await this.prisma.strategies.findFirst({
@@ -122,7 +126,7 @@ export class VaultImplementation extends Implementation<Context> {
     });
 
     if (!strategyRecord) {
-      // WHY: Fatal error as we cannot instantiate a financial vehicle without risk-tier configurations.
+      this.context.logger.error({ userId, strategy: validatedParams.strategy }, 'Master strategy configuration not found in database');
       throw new Error(`Strategy ${validatedParams.strategy} not found in master configuration`);
     }
 
@@ -138,7 +142,7 @@ export class VaultImplementation extends Implementation<Context> {
     const unlockAt = now.plus({ years: validatedParams.period }).toJSDate();
 
     // HOW: Indicating transition to persistence layer in the audit logs.
-    this.context.logger.info({ userId, strategy: validatedParams.strategy, period: validatedParams.period }, 'Persisting new vault to database...');
+    this.context.logger.info({ userId, strategyId: strategyRecord.id, period: validatedParams.period }, 'Executing database insert for new pending vault...');
 
     // 3. Database Persistence.
     // WHY: The 'Vaults' record acts as the source of truth for the user's investment portfolio.
@@ -152,6 +156,8 @@ export class VaultImplementation extends Implementation<Context> {
         unlockAt, // HOW: Computed maturity timestamp.
       },
     });
+
+    this.context.logger.info({ userId, vaultId: vault.id }, 'Pending vault successfully persisted to database. Emitting creation intent to Kafka...');
 
     // 4. Data Streaming Orchestration.
     // WHY: Triggers the sub-domain logic in 'wallets' via Kafka for custodial wallet provisioning.
@@ -170,7 +176,7 @@ export class VaultImplementation extends Implementation<Context> {
     });
 
     // HOW: Auditing final successful state for system monitoring.
-    this.context.logger.info({ vaultId: vault.id }, 'Vault record successfully persisted');
+    this.context.logger.info({ userId, vaultId: vault.id }, 'Vault creation sequence completely finalized. Kafka intent dispatched.');
 
     return {
       success: true, // HOW: Final signal that the sync-to-async handoff is complete.
@@ -194,7 +200,7 @@ export class VaultImplementation extends Implementation<Context> {
    */
   public async activateVault(userId: string): Promise<void> {
     // HOW: Logging the activation intent for audit trails and monitoring.
-    this.context.logger.info({ userId }, 'Activating vault for user...');
+    this.context.logger.info({ userId }, 'Initiating state transition to ACTIVATE vault for user...');
 
     // WHY: Updates the status to ACTIVE to enable the vault for portfolio interactions.
     await this.prisma.vaults.update({
@@ -207,7 +213,7 @@ export class VaultImplementation extends Implementation<Context> {
     });
 
     // HOW: Final log to confirm successful state transition.
-    this.context.logger.info({ userId }, 'Vault successfully activated');
+    this.context.logger.info({ userId }, 'Vault successfully transitioned to ACTIVE state');
   }
 
   /**
@@ -229,8 +235,11 @@ export class VaultImplementation extends Implementation<Context> {
 
     if (!userId) {
       // WHY: Silent fail for unauthenticated sessions to keep public explorers separated from private data.
+      this.context.logger.warn('Attempted to retrieve vault details without an authenticated session, returning null.');
       return null;
     }
+
+    this.context.logger.info({ userId }, 'Initiating vault details retrieval...');
 
     // HOW: Fetching the the record from the 'Vaults' collection.
     const vault = await this.prisma.vaults.findFirst({
@@ -242,8 +251,11 @@ export class VaultImplementation extends Implementation<Context> {
 
     // WHY: Explicit null check for type safety before returning to the resolver.
     if (!vault) {
+      this.context.logger.info({ userId }, 'No ACTIVE vault found for user');
       return null;
     }
+
+    this.context.logger.info({ userId, vaultId: vault.id }, 'Vault details successfully retrieved from database');
 
     return vault; // HOW: Return the strictly-typed database record.
   }

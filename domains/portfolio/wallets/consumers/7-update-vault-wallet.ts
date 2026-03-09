@@ -38,8 +38,11 @@ export default class WalletUpdateVaultWalletConsumer implements IConsumer {
    * @returns Downstream message to publish completion.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
+    const userId = payload.metadata['user_id'] as string;
+    context.logger.info({ userId }, 'Initiating local vault wallet database record update sequence...');
+
     // Log the update operation for the vault wallet, masking sensitive fields.
-    context.logger.debug({ payload: maskData(payload) }, 'Updating vault wallet record...');
+    context.logger.debug({ payload: maskData(payload) }, 'Raw update vault wallet request received');
 
     // Destructure provider details from the payload.
     const { id, providerId, address, network } = payload.payload;
@@ -48,8 +51,12 @@ export default class WalletUpdateVaultWalletConsumer implements IConsumer {
     // This provides a clean interface for database interactions using the current context.
     const walletImpl = new WalletImplementation(ImplementationMode.Consumer, context);
 
+    context.logger.debug({ userId, vaultWalletId: id }, 'Executing database update for local VAULT wallet record with blockchain metadata...');
+
     // Persist the blockchain details (address, provider ID) into the local vault database record.
     await walletImpl.updateLocalWallet(id, providerId, address, network);
+
+    context.logger.info({ userId, vaultWalletId: id }, 'Local vault wallet record successfully updated. Forwarding to final event publication stage.');
 
     // Forward the process to the final event publication stage.
     return {

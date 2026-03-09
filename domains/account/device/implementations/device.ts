@@ -127,24 +127,27 @@ export class DeviceImplementation extends Implementation<Context> {
    * WHY: Allows users to audit their active devices and identify unauthorized hardware.
    */
   async getDevices(params: GetDevicesRequest): Promise<Array<DeviceResponse>> {
-    this.context.logger.debug({ params: maskData(params) }, 'Get devices parameters');
-
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, GetDevicesValidation, params)) as GetDevicesRequest;
-
-    this.context.logger.debug('Params validated, ready to get devices');
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
-      // WHY: Returns an empty set if the user is unauthenticated to prevent data leakage.
+      this.context.logger.warn('Attempted to retrieve devices without an authenticated session, returning empty set.');
       return [];
     }
+
+    this.context.logger.info({ userId }, 'Initiating hardware devices retrieval for user...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw get devices parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, GetDevicesValidation, params)) as GetDevicesRequest;
+
+    this.context.logger.debug({ userId }, 'Parameters validated, querying database for linked devices...');
 
     const devices = await this.prisma.devices.findMany({
       where: {
         userId,
       },
     });
+
+    this.context.logger.info({ userId, count: devices.length }, 'Successfully retrieved user devices from database');
 
     return devices.map((device) => ({
       ...device,
@@ -168,20 +171,25 @@ export class DeviceImplementation extends Implementation<Context> {
    * **Persistence:** Always captures the most recent device state for reliable notification delivery.
    */
   async registerDevice(params: RegisterDeviceRequest): Promise<RegisterDeviceResponse> {
-    this.context.logger.debug({ params: maskData(params) }, 'Register device parameters');
-
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, RegisterDeviceValidation, params)) as RegisterDeviceRequest;
-
-    this.context.logger.debug('Params validated, ready to register device');
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
       // WHY: Registration MUST be tied to an authenticated identity for trust.
+      this.context.logger.error('Attempted to register a hardware device without an authenticated session.');
       return {
         success: false,
       };
     }
+
+    this.context.logger.info({ userId }, 'Initiating hardware device registration sequence...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw device registration parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, RegisterDeviceValidation, params)) as RegisterDeviceRequest;
+
+    this.context.logger.info(
+      { userId, deviceId: validatedParams.deviceId, platform: validatedParams.platform },
+      'Device parameters validated, executing database upsert for hardware linkage...',
+    );
 
     // HOW: Standardizes device tracking using a composite unique constraint.
     await this.prisma.devices.upsert({
@@ -210,6 +218,8 @@ export class DeviceImplementation extends Implementation<Context> {
       },
     });
 
+    this.context.logger.info({ userId, deviceId: validatedParams.deviceId }, 'Hardware device successfully registered/updated in database');
+
     return {
       success: true,
     };
@@ -229,15 +239,17 @@ export class DeviceImplementation extends Implementation<Context> {
    * accidentally or maliciously deleting devices belonging to other accounts.
    */
   async removeDeviceById(params: RemoveDeviceRequest): Promise<RemoveDeviceResponse> {
-    this.context.logger.debug({ params: maskData(params) }, 'Remove device parameters');
-
     const userId = this.context.currentUser?.id;
 
     if (!userId) {
+      this.context.logger.error('Attempted to remove a hardware device without an authenticated session.');
       return {
         success: false,
       };
     }
+
+    this.context.logger.info({ userId, deviceRecordId: params.id }, 'Initiating hardware device removal sequence...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw remove device parameters received');
 
     // HOW: Ensures atomicity and security by scoping the deletion to the owner.
     await this.prisma.devices.delete({
@@ -246,6 +258,8 @@ export class DeviceImplementation extends Implementation<Context> {
         userId,
       },
     });
+
+    this.context.logger.info({ userId, deviceRecordId: params.id }, 'Hardware device successfully removed from database');
 
     return {
       success: true,

@@ -50,7 +50,7 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
     // 1. Payload decomposition.
     const { status, vendor_data: userId, session_id: sessionId } = payload.payload;
 
-    context.logger.info({ userId, status, sessionId }, 'Processing KYC webhook event');
+    context.logger.info({ userId, status, sessionId }, 'Initiating KYC webhook event reconciliation...');
 
     if (!userId) {
       // WHY: Fatal error as we cannot map the identity event to a system user.
@@ -77,6 +77,8 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
     const kycStatus = kycStatusMap[status] || KYCStatus.NOT_STARTED;
     const isApproved = kycStatus === KYCStatus.APPROVED;
 
+    context.logger.debug({ userId, mappedStatus: kycStatus, isApproved }, 'Executing atomic database reconciliation for KYC state...');
+
     // 3. Atomic State Reconciliation.
     // WHY: Use $transaction to avoid race conditions where a user could be verified but not 'approved' for transactions.
     await prisma.$transaction([
@@ -100,6 +102,8 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
       }),
     ]);
 
+    context.logger.debug({ userId }, 'Database reconciliation successful. Waiting for replication consensus before emitting UI event...');
+
     // 4. UI Synchronization.
     // WHY: 5-second sleep compensates for database read-replica lag and allows background jobs to finish.
     await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -109,7 +113,7 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
       onboardingStatusChanged: { userId, approved: isApproved },
     });
 
-    context.logger.info({ userId, kycStatus, isApproved }, 'User KYC status and approval updated and event published');
+    context.logger.info({ userId, kycStatus, isApproved }, 'User KYC status reconciliation complete and real-time event successfully published');
 
     return {};
   }

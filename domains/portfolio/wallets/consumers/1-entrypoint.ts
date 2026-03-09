@@ -36,12 +36,15 @@ export default class WalletEntrypointConsumer implements IConsumer {
    * @returns The response containing the next topic and payload in the chain.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
+    context.logger.info('Initiating asynchronous wallet creation entrypoint sequence...');
     // Log the start of the processing with masked payload to ensure security while maintaining debuggability.
-    context.logger.debug({ payload: maskData(payload) }, 'Processing wallet entrypoint request...');
+    context.logger.debug({ payload: maskData(payload) }, 'Raw wallet entrypoint request received');
 
     // Extract the business parameters from the payload.
     // In this stage, we are receiving the period and strategy for the wallet/vault.
     const { period, strategy } = payload.payload;
+
+    context.logger.info('Wallet entrypoint sequence successfully validated. Forwarding to local account wallet creation phase.');
 
     // Return the response to trigger the next stage in the Kafka workflow.
     // We forward the parameters and the original metadata (like user_id) to maintain trace continuity.

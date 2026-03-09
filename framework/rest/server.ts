@@ -255,7 +255,7 @@ class RestServer {
    * 2. **Performance (Schema Priming):** Registering schemas at startup ensures that the first API call to a webhook doesn't suffer from Registry RTT.
    */
   public async registerRoutes(): Promise<void> {
-    this.context.logger.info('Registering REST routes...');
+    this.context.logger.info({ gateway: config.gateway.name }, 'Registering dynamic REST routes for gateway...');
     const routes = await this.discoverRouteFiles();
     const allRequiredSchemas = new Set<string>();
 
@@ -282,7 +282,7 @@ class RestServer {
    */
   public configureErrorHandling(): void {
     this.app.onError((err, c) => {
-      this.context.logger.error(err, 'Rest Server Exception');
+      this.context.logger.error({ err, method: c.req.method, path: c.req.path }, 'Rest Server Exception intercepted by global error handler');
 
       // 4xx/5xx explicit Hono exceptions are returned directly.
       if (err instanceof HTTPException) {

@@ -40,19 +40,23 @@ export default class WalletCreateVaultWalletConsumer implements IConsumer {
    * @returns Downstream publication details.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
-    // Debug log the incoming event, masking sensitive data.
-    context.logger.debug({ payload: maskData(payload) }, 'Creating vault wallet record...');
+    const userId = payload.metadata['user_id'] as string;
+    context.logger.info({ userId }, 'Initiating local vault wallet database record creation sequence...');
 
-    // Retrieve user_id from metadata headers. This was injected by the gateway or previous step.
-    const userId = payload.metadata['user_id'];
+    // Debug log the incoming event, masking sensitive data.
+    context.logger.debug({ payload: maskData(payload) }, 'Raw create vault wallet request received');
 
     // Instantiate the business logic layer in Consumer mode.
     // This provides a clean interface for database interactions.
     const walletImpl = new WalletImplementation(ImplementationMode.Consumer, context);
 
+    context.logger.debug({ userId }, 'Executing database insert for local VAULT wallet record...');
+
     // Call implementation to persist the wallet record in the local database.
     // We explicitly set the type to VAULT.
     const wallet = await walletImpl.createLocalWallet(userId, WalletType.VAULT);
+
+    context.logger.info({ userId, vaultWalletId: wallet.id }, 'Local vault wallet record successfully created. Forwarding to blockchain provisioning phase.');
 
     // Forward the process to the blockchain creation stage for the vault.
     return {

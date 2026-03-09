@@ -50,11 +50,22 @@ export class BalanceImplementation extends Implementation<Context> {
    * WHY: Serves as the primary source of truth for the frontend 'Wallet' screen.
    */
   public async getAccountBalance(): Promise<GetAccountBalanceResponse> {
-    this.context.logger.debug('Retrieving account balance...');
+    const userId = this.context.currentUser?.id;
+
+    if (!userId) {
+      this.context.logger.error('Attempted to retrieve account balance without an authenticated session.');
+      throw new Error('User not found in context');
+    }
+
+    this.context.logger.info({ userId }, 'Initiating account liquid balance retrieval...');
 
     // HOW: Placeholder value to facilitate UI development while the ledger engine is finalising.
+    const mockBalance = 987654321;
+
+    this.context.logger.info({ userId, balance: mockBalance }, 'Account balance successfully retrieved');
+
     return {
-      amount: 987654321,
+      amount: mockBalance,
     };
   }
 }

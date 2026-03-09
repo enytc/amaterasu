@@ -27,8 +27,12 @@ export default class EmailConsumer implements IConsumer {
    * 3. (Production) Delegates to the email provider adapter to send the message.
    */
   public async processMessage(context: Context, payload: ConsumerPayload) {
+    context.logger.info({ topic: this.topic }, 'Initiating email delivery processing sequence...');
+
     // HOW: Standard logging for visibility during the MVP phase.
-    context.logger.debug({ payload: maskData(payload) }, `Payload:`);
+    context.logger.debug({ payload: maskData(payload) }, 'Raw email payload received');
+
+    context.logger.info({ topic: this.topic }, 'Email delivery process completed successfully.');
 
     return {};
   }

@@ -129,11 +129,14 @@ export class GraphqlServer {
       {
         schema,
         context: this.getSubscriptionContext(),
-        onConnect: async () => {
-          this.context.logger.info('WebSocket connection established');
+        onConnect: async (ctx) => {
+          this.context.logger.info({ connectionParams: maskData(ctx.connectionParams) }, 'WebSocket connection established');
+        },
+        onDisconnect: async () => {
+          this.context.logger.info('WebSocket connection cleanly disconnected');
         },
         onError: async (_ctx, message, errors) => {
-          this.context.logger.error({ message, errors }, 'WebSocket subscription error');
+          this.context.logger.error({ message, errors: maskData(errors) }, 'WebSocket subscription encountered a protocol error');
         },
       },
       this.wsServer,

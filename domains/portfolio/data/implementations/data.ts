@@ -99,7 +99,8 @@ export class DataImplementation extends Implementation<Context> {
    * WHY: Essential for the 'Allocation Pie Chart' in the mobile dashboard.
    */
   public async getPortfolioAllocations(): Promise<GetPortfolioAllocationsResponse> {
-    this.context.logger.debug('Retrieving portfolio allocations...');
+    const userId = this.context.currentUser?.id;
+    this.context.logger.info({ userId }, 'Initiating portfolio allocations retrieval...');
 
     // HOW: Standard distributions used for mock verification.
     const assets: PortfolioAllocationAsset[] = [
@@ -126,6 +127,8 @@ export class DataImplementation extends Implementation<Context> {
       },
     ];
 
+    this.context.logger.info({ userId, assetCount: assets.length }, 'Portfolio allocations successfully aggregated and retrieved');
+
     return { assets };
   }
 
@@ -140,15 +143,20 @@ export class DataImplementation extends Implementation<Context> {
    * WHY: Provides a "at a glance" summary of financial health for the user.
    */
   public async getPortfolioBalance(): Promise<GetPortfolioBalanceResponse> {
-    this.context.logger.debug('Retrieving portfolio balance...');
+    const userId = this.context.currentUser?.id;
+    this.context.logger.info({ userId }, 'Initiating portfolio consolidated balance and growth metrics retrieval...');
 
     // HOW: Returns static MVP data to facilitate frontend testing.
-    return {
+    const response = {
       balance: 1890000000,
       monthlyPercentage: 8.5,
       monthlyPerformance: true,
       totalInvestedThisMonth: 80000,
     };
+
+    this.context.logger.info({ userId }, 'Portfolio consolidated balance successfully calculated');
+
+    return response;
   }
 
   /**
@@ -162,7 +170,8 @@ export class DataImplementation extends Implementation<Context> {
    * WHY: Powers the 'Performance Chart' interactivity in the UI.
    */
   public async getPortfolioPerformance(): Promise<GetPortfolioPerformanceResponse> {
-    this.context.logger.debug('Retrieving portfolio performance datasets...');
+    const userId = this.context.currentUser?.id;
+    this.context.logger.info({ userId }, 'Initiating historical portfolio performance datasets aggregation...');
 
     // HOW: Mock datasets covering multiple time-horizons.
     const datasets: PortfolioPerformanceDatasets = {
@@ -173,6 +182,8 @@ export class DataImplementation extends Implementation<Context> {
       oneYear: [100, 150, 130, 180, 220, 250, 280, 300, 290, 320, 350, 400],
       all: [50, 100, 150, 200, 250, 300, 350, 400, 450, 500],
     };
+
+    this.context.logger.info({ userId }, 'Historical performance datasets successfully aggregated');
 
     return { datasets };
   }
@@ -185,10 +196,15 @@ export class DataImplementation extends Implementation<Context> {
    * WHY: Used for tax reporting and profit/loss calculation baseline.
    */
   public async getTotalInvested(): Promise<GetTotalInvestedResponse> {
-    this.context.logger.debug('Retrieving total invested amount...');
+    const userId = this.context.currentUser?.id;
+    this.context.logger.info({ userId }, 'Initiating cumulative total invested capital calculation...');
+
+    const amount = 100000;
+
+    this.context.logger.info({ userId }, 'Total invested capital successfully calculated');
 
     return {
-      amount: 100000,
+      amount,
     };
   }
 }

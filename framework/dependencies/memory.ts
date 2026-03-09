@@ -72,7 +72,7 @@ export class MemoryDatabase implements IMemoryDatabase {
   private registerEventListeners(): void {
     this.client.on('error', (err) => {
       // Log as error, but note that the client will auto-reconnect based on the reconnectStrategy.
-      this.context.logger.error(err, 'Redis Client Error');
+      this.context.logger.error({ err }, 'Redis Client Error');
     });
 
     this.client.on('connect', () => {
@@ -90,7 +90,7 @@ export class MemoryDatabase implements IMemoryDatabase {
           try {
             await this.client.ping();
           } catch (error) {
-            this.context.logger.error(error, 'Redis heartbeat failed');
+            this.context.logger.error({ err: error }, 'Redis heartbeat failed');
           }
         } else {
           clearInterval(heartbeatInterval);
@@ -150,7 +150,7 @@ export class MemoryDatabase implements IMemoryDatabase {
       await this.client.ping();
       return true;
     } catch (error) {
-      this.context.logger.error(error, 'Redis health check failed');
+      this.context.logger.error({ err: error }, 'Redis health check failed');
       return false;
     }
   }

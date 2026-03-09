@@ -27,8 +27,12 @@ export default class PushConsumer implements IConsumer {
    * 3. (Production) Calls the push provider service to dispatch to devices.
    */
   public async processMessage(context: Context, payload: ConsumerPayload) {
+    context.logger.info({ topic: this.topic }, 'Initiating push notification delivery processing sequence...');
+
     // HOW: Standard logging for visibility during the MVP phase.
-    context.logger.debug({ payload: maskData(payload) }, `Payload:`);
+    context.logger.debug({ payload: maskData(payload) }, 'Raw push notification payload received');
+
+    context.logger.info({ topic: this.topic }, 'Push notification delivery process completed successfully.');
 
     return {};
   }

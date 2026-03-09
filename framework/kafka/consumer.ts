@@ -1131,7 +1131,7 @@ export const createConsumer = async (context: Context): Promise<KafkaConsumer> =
       clearTimeout(forceExit);
       context.logger.info('Kafka consumer successfully disconnected.');
     } catch (error) {
-      context.logger.error(error, 'Crash during Kafka consumer shutdown');
+      context.logger.error({ err: error }, 'Catastrophic crash detected during Kafka consumer graceful shutdown sequence');
     }
 
     process.exit(0);

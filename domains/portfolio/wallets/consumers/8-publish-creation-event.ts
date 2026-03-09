@@ -41,17 +41,19 @@ export default class WalletPublishCreationEventConsumer implements IConsumer {
    * @returns Empty object to signal termination.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
-    // Log the execution of the final stage, masking any sensitive metadata.
-    context.logger.info({ payload: maskData(payload) }, 'Consumer WalletPublishCreationEventConsumer executed');
-
-    // Retrieve the user_id from metadata headers to identify the recipient of the notification.
     const userId = payload.metadata['user_id'] as string;
+    context.logger.info({ userId }, 'Initiating final vault creation workflow completion sequence...');
+
+    // Log the execution of the final stage, masking any sensitive metadata.
+    context.logger.debug({ payload: maskData(payload) }, 'Raw final publish creation event request received');
 
     // 1. Vault Activation.
     // HOW: Instantiates the vault domain in 'Consumer' mode to handle background state transitions.
     const vaultImplementation = new VaultImplementation(ImplementationMode.Consumer, context);
     // WHY: Marks the vault as ACTIVE now that all blockchain-side provisioning (wallets/addresses) is verified.
     await vaultImplementation.activateVault(userId);
+
+    context.logger.debug({ userId }, 'Vault activated in database. Waiting for database replication consensus before publishing PubSub event...');
 
     // 2. Propagation Delay.
     // Wait for 5 seconds to ensure all database transactions are fully committed
@@ -69,7 +71,7 @@ export default class WalletPublishCreationEventConsumer implements IConsumer {
     });
 
     // Log the successful completion of the entire flow.
-    context.logger.info('Vault flow completed. Event VAULT_CREATION_COMPLETED sent successfully');
+    context.logger.info({ userId }, 'Vault flow completed. Real-time PubSub event VAULT_CREATION_COMPLETED dispatched successfully.');
 
     // Return empty object to terminate the Kafka chain.
     // This stops the recursive processing by the Kafka framework.

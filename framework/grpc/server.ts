@@ -459,10 +459,10 @@ export const createGrpcServer = async (context: Context): Promise<GrpcServer> =>
       await flushErrors();
 
       clearTimeout(forceExit);
-      context.logger.info('gRPC Gateway shutdown successfully completed.');
+      context.logger.info({ signal }, 'gRPC Gateway shutdown successfully completed.');
       process.exit(0);
     } catch (error) {
-      context.logger.error(error, 'Crash during gRPC graceful shutdown');
+      context.logger.error({ err: error, signal }, 'Catastrophic crash detected during gRPC graceful shutdown sequence');
       process.exit(1);
     }
   };

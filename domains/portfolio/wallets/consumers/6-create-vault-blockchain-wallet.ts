@@ -61,11 +61,16 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
    * @returns Downstream message with blockchain details.
    */
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
+    const userId = payload.metadata['user_id'] as string;
+    context.logger.info({ userId }, 'Initiating external provider vault blockchain wallet provisioning sequence...');
+
     // Log the execution of the vault blockchain creation logic.
-    context.logger.debug({ payload: maskData(payload) }, 'Creating vault blockchain wallet...');
+    context.logger.debug({ payload: maskData(payload) }, 'Raw create vault blockchain wallet request received');
 
     // Extract identifiers and types from the payload.
     const { vaultWalletId, type } = payload.payload;
+
+    context.logger.info({ userId, vaultWalletId }, 'Executing CreateBlockchainWallet gRPC request to external provider for VAULT tier...');
 
     // Await the singleton client instance.
     const client = await clientPromise;
@@ -75,8 +80,13 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
       external_id: vaultWalletId, // Map local ID to the provider's reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 1 for VAULT in the provider's enum.
       kms_type: 1, // KMS_VAULT: Specifies that this wallet should use a high-security vault KMS key.
-      user_id: payload.metadata.user_id, // Ensure cryptographic linkage to the specific user.
+      user_id: userId, // Ensure cryptographic linkage to the specific user.
     });
+
+    context.logger.info(
+      { userId, vaultWalletId, providerId: wallet.id, network: wallet.network },
+      'External provider successfully provisioned the vault blockchain wallet. Forwarding to local update phase.',
+    );
 
     // Return the response to update the local vault record with blockchain data.
     return {

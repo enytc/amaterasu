@@ -156,22 +156,21 @@ export class UserImplementation extends Implementation<Context> {
    * **I18n Awareness:** Birth date parsing is localized to ensure correct date interpretation for global users.
    */
   async updateUserData(params: UpdateUserDataRequest): Promise<UpdateUserDataResponse> {
-    // WHY: Logs masked params to assist debugging without exposing PII.
-    this.context.logger.debug({ params: maskData(params) }, 'Updating user data parameters');
-
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, UpdateUserDataValidation, params)) as UpdateUserDataRequest;
-
-    this.context.logger.debug('Params validated, ready to update user data');
-
     const id = this.context.currentUser?.id;
-
     if (!id) {
-      // WHY: Defensive check as this operation requires an active session.
+      this.context.logger.error('Attempted to update user data without an authenticated session');
       throw new Error('User not found in context');
     }
 
+    this.context.logger.info({ userId: id }, 'Initiating user profile data update...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw update user data parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, UpdateUserDataValidation, params)) as UpdateUserDataRequest;
+
     // HOW: Standardizes birth date to a JS Date object for Prisma.
     const dateOfBirth = parseBirthDate(validatedParams.dateOfBirth, validatedParams.locale as Locale).toJSDate();
+
+    this.context.logger.info({ userId: id }, 'Executing database update for user profile...');
 
     await this.prisma.users.update({
       where: {
@@ -189,6 +188,8 @@ export class UserImplementation extends Implementation<Context> {
         dateOfBirth,
       },
     });
+
+    this.context.logger.info({ userId: id }, 'User profile data successfully updated in database');
 
     return {
       success: true,
@@ -213,19 +214,20 @@ export class UserImplementation extends Implementation<Context> {
    * **Workflow Orchestration:** Replicates logic from other domains (KYC, Device) to provide a single, unified entry point for the UX.
    */
   async completeOnboarding(params: CompleteOnboardingRequest): Promise<CompleteOnboardingResponse> {
-    this.context.logger.debug({ params: maskData(params) }, 'complete onboarding method executed');
-
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, completeOnboardingValidation, params)) as CompleteOnboardingRequest;
-
-    this.context.logger.debug('Params validated, ready to complete onboarding');
-
     const id = this.context.currentUser?.id;
 
     if (!id) {
       // WHY: Safety fallback: onboarding requires a tentative user record created during signup.
-      this.context.logger.error('Attempted to complete onboarding without an authenticated user');
+      this.context.logger.error('Attempted to complete onboarding without an authenticated session');
       throw new Error('User authentication is required for onboarding');
     }
+
+    this.context.logger.info({ userId: id }, 'Initiating complete onboarding process...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw complete onboarding parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, completeOnboardingValidation, params)) as CompleteOnboardingRequest;
+
+    this.context.logger.info({ userId: id }, 'Onboarding parameters successfully validated, executing multi-domain transaction...');
 
     // WHY: Holistic rollback on any failure prevents data corruption in our relational model.
     await this.prisma.$transaction(async (tx) => {
@@ -298,23 +300,27 @@ export class UserImplementation extends Implementation<Context> {
       });
     });
 
+    this.context.logger.info({ userId: id }, 'User onboarding process completely finalized and committed to database');
+
     return {
       success: true,
     };
   }
 
   async updateDisplayName(params: UpdateDisplayNameRequest): Promise<UpdateDisplayNameResponse> {
-    this.context.logger.debug({ params: maskData(params) }, 'Updating display name parameters');
-
-    const validatedParams = (await validateInput(ValidatorMode.GraphQL, DisplayNameValidation, params)) as UpdateDisplayNameRequest;
-
-    this.context.logger.debug('Params validated, ready to update display name');
-
     const id = this.context.currentUser?.id;
 
     if (!id) {
+      this.context.logger.error('Attempted to update display name without an authenticated session');
       throw new Error('User identifier is missing for display name update');
     }
+
+    this.context.logger.info({ userId: id }, 'Initiating user display name update...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw update display name parameters received');
+
+    const validatedParams = (await validateInput(ValidatorMode.GraphQL, DisplayNameValidation, params)) as UpdateDisplayNameRequest;
+
+    this.context.logger.info({ userId: id }, 'Display name parameters validated, executing database update...');
 
     await this.prisma.users.update({
       where: {
@@ -324,6 +330,8 @@ export class UserImplementation extends Implementation<Context> {
         displayName: validatedParams.displayName,
       },
     });
+
+    this.context.logger.info({ userId: id }, 'User display name successfully updated in database');
 
     return {
       success: true,
@@ -346,16 +354,17 @@ export class UserImplementation extends Implementation<Context> {
    * **Atomic Upsert:** Prevents race conditions during simultaneous logins and simplifies the signup/login UX.
    */
   async loginOrsignup(params: LoginOrSignupRequest): Promise<LoginOrSignupResponse> {
-    this.context.logger.debug({ params: maskData(params) }, 'Login or signup parameters');
+    this.context.logger.info('Initiating unified login/signup flow via Apple Auth...');
+    this.context.logger.debug({ params: maskData(params) }, 'Raw login/signup parameters received');
 
     const validatedParams = (await validateInput(ValidatorMode.GraphQL, LoginOrSingupValidation, params)) as LoginOrSignupRequest;
 
-    this.context.logger.debug('Params validated, ready to check apple auth');
+    this.context.logger.info({ providerUserId: validatedParams.providerUserId }, 'Parameters validated, initiating cryptographic Apple token verification...');
 
     // WHY: Cryptographic proof of identity from the hardware provider.
     await verifyAppleIdentityToken(AppleAuthMode.GraphQL, validatedParams.identityToken, this.context.config.providers.appStore.bundleId, this.context.logger);
 
-    this.context.logger.debug('Apple auth validated, ready to check user');
+    this.context.logger.info({ providerUserId: validatedParams.providerUserId }, 'Apple identity token successfully verified. Syncing user record with database...');
 
     // HOW: Standardizes user creation/retrieval for a seamless 'start' experience.
     const user = await this.prisma.users.upsert({
@@ -373,13 +382,15 @@ export class UserImplementation extends Implementation<Context> {
       },
     });
 
-    this.context.logger.debug({ user }, 'User found or created, ready to generate token');
+    this.context.logger.info({ userId: user.id }, 'User record synced successfully, generating stateless JWS token...');
 
     // HOW: Encapsulates the user's authority for subsequent stateless requests.
     const token = await signJWS({
       sub: user.id,
       role: user.role,
     });
+
+    this.context.logger.info({ userId: user.id }, 'JWS token generated successfully. Login/Signup flow complete.');
 
     return {
       token,
@@ -401,12 +412,13 @@ export class UserImplementation extends Implementation<Context> {
    * **Memory Efficiency:** Using TTLs in Redis ensures the blacklist doesn't grow indefinitely.
    */
   async logout(): Promise<LogoutResponse> {
-    this.context.logger.debug('logout method executed');
+    const id = this.context.currentUser?.id;
+    this.context.logger.info({ userId: id }, 'Initiating user logout and session revocation...');
 
     const token = this.context.currentUser?.token;
 
     if (token) {
-      this.context.logger.debug('Token found, ready to check token jti');
+      this.context.logger.debug({ userId: id }, 'Active token found in context, decoding metadata to extract JTI...');
 
       const metadata = getJWTMetadata(token);
 
@@ -415,13 +427,21 @@ export class UserImplementation extends Implementation<Context> {
         const exists = await this.context.memoryDatabase!.exists(metadata.jti);
 
         if (!exists) {
+          this.context.logger.info({ userId: id, jti: metadata.jti }, 'Token JTI is not blacklisted yet, computing expiration and storing in Redis...');
           const now = DateTime.now().toUnixInteger();
           const expirationInSeconds = metadata.exp - now;
 
           // HOW: Sets a hardware-backed lock in Redis to invalidate the token ecosytem-wide.
-          await this.context.memoryDatabase!.createHashSet(metadata.jti, { user: this.context.currentUser?.id || '' }, expirationInSeconds);
+          await this.context.memoryDatabase!.createHashSet(metadata.jti, { user: id || '' }, expirationInSeconds);
+          this.context.logger.info({ userId: id, jti: metadata.jti }, 'Token successfully blacklisted in Redis. Session fully revoked.');
+        } else {
+          this.context.logger.warn({ userId: id, jti: metadata.jti }, 'Token JTI is already blacklisted in Redis.');
         }
+      } else {
+        this.context.logger.warn({ userId: id }, 'Could not extract JTI or expiration from active token, skipping blacklist.');
       }
+    } else {
+      this.context.logger.info('No active token found in context during logout, proceeding with stateless logout completion.');
     }
 
     return {

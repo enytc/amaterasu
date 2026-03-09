@@ -296,10 +296,10 @@ export class CronJobRunner {
       try {
         job.start();
       } catch (error) {
-        this.context.logger.error(error, 'Fatal error triggering internal job process');
+        this.context.logger.error({ err: error }, 'Fatal error triggering internal job process during startAll phase');
       }
     });
-    this.context.logger.info('All cron jobs formally started within the Node process.');
+    this.context.logger.info({ activeJobs: this.jobs.length }, 'All cron jobs formally started within the Node process.');
   }
 
   /**

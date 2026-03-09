@@ -40,6 +40,7 @@
     "cors": "^2.8.5",
     "dataloader": "^2.2.3",
     "envalid": "^8.1.0",
+    "expo-server-sdk": "^6.0.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.1.0",
     "express-request-id": "^3.0.0",
