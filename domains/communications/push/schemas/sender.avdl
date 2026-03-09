@@ -1,8 +1,8 @@
 @namespace("com.enytc.amaterasu.communications.push.v1")
 protocol PushSender {
   record Message {
-    string push_token;
     string subject;
     string message;
+    union { null, int } badge = null;
   }
 }

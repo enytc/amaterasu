@@ -114,6 +114,7 @@ const env = cleanEnv(process.env, {
   APP_STORE_TEAM_ID: str(),
   APP_STORE_BUNDLE_ID: str(),
   APP_STORE_ENVIRONMENT: str(),
+  EXPO_ACCESS_TOKEN: str(),
 
   // --------------------------------------------------------------------------
   // Business Logic Defaults
@@ -195,6 +196,7 @@ interface ExternalProvidersConfig {
   };
   resend: { fromEmail: string; apiKey: string };
   appStore: { teamId: string; bundleId: string; environment: boolean };
+  expo: { accessToken: string };
 }
 
 interface GatewayConfig {
@@ -303,6 +305,9 @@ const configurations: IConfiguration = {
       teamId: env.APP_STORE_TEAM_ID,
       bundleId: env.APP_STORE_BUNDLE_ID,
       environment: env.APP_STORE_ENVIRONMENT === 'production',
+    },
+    expo: {
+      accessToken: env.EXPO_ACCESS_TOKEN,
     },
   },
   gateway: {
