@@ -76,6 +76,7 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
       external_id: accountWalletId, // Map our local ID to the provider's external reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 0 for ACCOUNT, 1 for VAULT in the current proto definition.
       kms_type: 0, // KMS_ACCOUNT: Specifies that this wallet should use the account-level KMS key.
+      user_id: payload.metadata.user_id, // Ensure cryptographic linkage to the specific user.
     });
 
     // Return the response to update the local record with the new blockchain information.

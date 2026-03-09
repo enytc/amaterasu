@@ -75,6 +75,7 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
       external_id: vaultWalletId, // Map local ID to the provider's reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 1 for VAULT in the provider's enum.
       kms_type: 1, // KMS_VAULT: Specifies that this wallet should use a high-security vault KMS key.
+      user_id: payload.metadata.user_id, // Ensure cryptographic linkage to the specific user.
     });
 
     // Return the response to update the local vault record with blockchain data.

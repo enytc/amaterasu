@@ -39,6 +39,7 @@ message CreateBlockchainWalletRequest {
   string external_id = 1; // WHY: Unique identifier for the local record (saga coordination).
   WalletGroupType type = 2; // WHY: Mapping to provider groups.
   KMSType kms_type = 3;     // WHY: Routing to the correct KMS vault.
+  string user_id = 4;       // WHY: Required for cryptographic anchoring and KMS secrets indexing.
 }
 
 // CreateBlockchainWalletResponse

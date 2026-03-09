@@ -69,9 +69,10 @@ export default class WalletService implements IGrpcService {
       // 1. Parameter Resolution.
       const type = request.type === 0 ? WalletGroupType.ACCOUNT : WalletGroupType.VAULT;
       const kmsType = request.kms_type === 0 ? KMSType.ACCOUNT : KMSType.VAULT;
+      const userId = request.user_id;
 
       const walletImpl = new WalletImplementation(ImplementationMode.gRPC, context);
-      const result = await walletImpl.createBlockchainWallet(request.external_id, type, kmsType);
+      const result = await walletImpl.createBlockchainWallet(request.external_id, type, kmsType, userId);
 
       return {
         id: result.id,

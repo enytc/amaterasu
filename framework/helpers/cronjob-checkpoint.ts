@@ -27,6 +27,13 @@ export class CronJobCheckpoint {
    * @param ttl How long to keep the checkpoint data. Defaults to 7 days.
    */
   constructor(client: IMemoryDatabase, ttl: number = 604800) {
+    if (!client) {
+      throw new Error('CronJobCheckpoint: IMemoryDatabase client is fundamentally required but was not provided.');
+    }
+    if (typeof ttl !== 'number' || ttl <= 0 || !Number.isInteger(ttl)) {
+      throw new Error(`CronJobCheckpoint: 'ttl' must be a strictly positive integer, received ${ttl}`);
+    }
+
     this.client = client;
     this.ttl = ttl;
   }
@@ -39,26 +46,43 @@ export class CronJobCheckpoint {
    * @returns The value string or null if no previous checkpoint exists.
    */
   public async get(jobName: string, key: string = 'default'): Promise<string | null> {
+    if (!jobName || typeof jobName !== 'string' || jobName.trim() === '') {
+      throw new Error(`CronJobCheckpoint.get: 'jobName' must be a valid non-empty string.`);
+    }
+    if (!key || typeof key !== 'string' || key.trim() === '') {
+      throw new Error(`CronJobCheckpoint.get: 'key' must be a valid non-empty string.`);
+    }
+
     // Use a unique namespace in Redis to avoid collisions with other data types.
-    const redisKey = `cron:checkpoint:${jobName}`;
+    const redisKey = `cron:checkpoint:${jobName.trim()}`;
 
     // Checkpoints are stored as Redis Hashes for multi-key efficiency.
     const data = await this.client.getHashSet(redisKey);
-    return data ? data[key] : null;
+    return data ? (data[key.trim()] ?? null) : null;
   }
 
   /**
    * Persists a new progress state for a job.
    *
    * @param jobName The unique identifier for the job.
-   * @param value The value to be saved (e.g., the last processed database ID).
+   * @param value The value to be saved (e.g., the last processed database ID). Must be a valid string.
    * @param key The state key within the job's hash.
    */
   public async set(jobName: string, value: string, key: string = 'default'): Promise<void> {
-    const redisKey = `cron:checkpoint:${jobName}`;
+    if (!jobName || typeof jobName !== 'string' || jobName.trim() === '') {
+      throw new Error(`CronJobCheckpoint.set: 'jobName' must be a valid non-empty string.`);
+    }
+    if (!key || typeof key !== 'string' || key.trim() === '') {
+      throw new Error(`CronJobCheckpoint.set: 'key' must be a valid non-empty string.`);
+    }
+    if (value === undefined || value === null) {
+      throw new Error(`CronJobCheckpoint.set: 'value' must be a valid string, received ${typeof value}`);
+    }
+
+    const redisKey = `cron:checkpoint:${jobName.trim()}`;
 
     // Atomic update to the hash set in Redis.
-    await this.client.updateHashSet(redisKey, { [key]: value }, this.ttl);
+    await this.client.updateHashSet(redisKey, { [key.trim()]: String(value) }, this.ttl);
   }
 
   /**
@@ -66,7 +90,11 @@ export class CronJobCheckpoint {
    * WHY: Useful when a job completes its entire lifecycle and should start fresh on the next run.
    */
   public async clear(jobName: string): Promise<void> {
-    const redisKey = `cron:checkpoint:${jobName}`;
+    if (!jobName || typeof jobName !== 'string' || jobName.trim() === '') {
+      throw new Error(`CronJobCheckpoint.clear: 'jobName' must be a valid non-empty string.`);
+    }
+
+    const redisKey = `cron:checkpoint:${jobName.trim()}`;
 
     // Full key deletion.
     await this.client.deleteHashSet(redisKey);

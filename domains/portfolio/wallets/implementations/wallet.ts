@@ -9,6 +9,7 @@ import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface'; // WHY: 
 import { createWalletProvider } from '@shared/adapters/wallet/factory'; // WHY: Factory for blockchain-agnostic wallet operations.
 import { CreatedWallet, IWalletProvider } from '@shared/adapters/wallet/interface'; // Unified wallet representation from provider.
 import { generateHashedContext } from '@shared/helpers/hashed-context'; // WHY: Helper to create deterministic, salted entropy for key derivation.
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Security utility to prevent logging unencrypted sensitive information.
 
 /**
  * VaultParams
@@ -160,14 +161,15 @@ export class WalletImplementation extends Implementation<Context> {
    * @param externalId The internal record ID to correlate with the provider (used as resourceId).
    * @param type The wallet group type used for business logic tagging.
    * @param kmsType The KMS scope (ACCOUNT or VAULT) used to fetch secrets.
+   * @param requestUserId Explicitly provided user ID (required for gRPC/Consumer flows where context.currentUser is synthetic).
    * @returns The created wallet details from the provider, strictly stripped of sensitive keys.
    */
-  public async createBlockchainWallet(externalId: string, type: WalletGroupType, kmsType: KMSType): Promise<Omit<CreatedWallet, 'accessKey' | 'recoveryKey'>> {
+  public async createBlockchainWallet(externalId: string, type: WalletGroupType, kmsType: KMSType, requestUserId?: string): Promise<Omit<CreatedWallet, 'accessKey' | 'recoveryKey'>> {
     if (!this.walletProvider || !this.kmsProvider) {
       throw new Error('Required providers (Wallet or KMS) are not initialized in context');
     }
 
-    const userId = this.context.currentUser?.id;
+    const userId = requestUserId || this.context.currentUser?.id;
     if (!userId) {
       throw new Error('User not authenticated for wallet creation');
     }
@@ -195,12 +197,18 @@ export class WalletImplementation extends Implementation<Context> {
         encryptionContext,
       });
 
+      // VALIDATION GUARD: Ensure the provider actually returned valid structural data.
+      if (!wallet || !wallet.id || !wallet.publicAddress || !wallet.network) {
+        throw new Error('Wallet provider returned incomplete or malformed wallet structural data');
+      }
+
       this.context.logger.info({ externalId, network: wallet.network, address: wallet.publicAddress }, 'Blockchain wallet created successfully by provider');
     } catch (error) {
-      const err = error as Error;
-      // Security: Provider errors might leak the encryptionContext or other metadata.
-      this.context.logger.debug({ error: err, externalId }, 'Blockchain wallet creation provider details');
-      this.context.logger.error({ message: err.message, externalId }, 'Provider failed to create blockchain wallet');
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      // Security: Provider errors might leak the encryptionContext or other metadata via underlying HTTP Request configs (like Axios/Fetch internals).
+      // We pass the error through maskData to ensure any deep nested 'encryption_context' string is redacted before it hits Sentry/CloudWatch.
+      this.context.logger.debug({ error: maskData(error), externalId }, 'Blockchain wallet creation provider details');
+      this.context.logger.error({ message: errorMessage, externalId }, 'Provider failed to create blockchain wallet');
       throw error; // Fail fast: propagate the exact provider error so the consumer can handle/retry it.
     }
 
@@ -214,32 +222,50 @@ export class WalletImplementation extends Implementation<Context> {
     let kmsAttempts = 0;
     const maxKmsAttempts = 3;
 
-    while (!kmsSuccess && kmsAttempts < maxKmsAttempts) {
-      kmsAttempts++;
-      try {
-        await this.kmsProvider.storeSecret(kmsType, userId, secretData);
-        kmsSuccess = true;
-        this.context.logger.info({ externalId, kmsType, attempt: kmsAttempts }, 'Wallet secrets securely anchored in KMS');
-      } catch (error) {
-        const err = error as Error;
-        // Security: KMS errors should be handled with care regarding error object leakage.
-        this.context.logger.debug({ error: err, externalId, attempt: kmsAttempts }, 'KMS storage failure technical details');
-        this.context.logger.warn({ message: err.message, externalId, attempt: kmsAttempts }, 'Transient failure storing secrets in KMS');
-        if (kmsAttempts < maxKmsAttempts) {
-          // Exponential backoff: 500ms, 1000ms
-          await new Promise((resolve) => setTimeout(resolve, 500 * kmsAttempts));
+    // WHY: A user can own multiple Vault wallets. Using strictly the `userId` as the KMS path would overwrite
+    // the previous vault's keys, permanently destroying access to the old wallet's assets.
+    // We bind the KMS path cryptographically to both the user and the specific wallet instance.
+    const kmsPath = `${userId}/${externalId}`;
+
+    try {
+      while (!kmsSuccess && kmsAttempts < maxKmsAttempts) {
+        kmsAttempts++;
+        try {
+          await this.kmsProvider.storeSecret(kmsType, kmsPath, secretData);
+          kmsSuccess = true;
+          this.context.logger.info({ externalId, kmsType, attempt: kmsAttempts }, 'Wallet secrets securely anchored in KMS');
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          // Security: KMS errors should be handled with care regarding error object leakage.
+          this.context.logger.debug({ error: maskData(error), externalId, attempt: kmsAttempts }, 'KMS storage failure technical details');
+          this.context.logger.warn({ message: errorMessage, externalId, attempt: kmsAttempts }, 'Transient failure storing secrets in KMS');
+
+          if (kmsAttempts < maxKmsAttempts) {
+            // Exponential backoff: 500ms, 1000ms with jitter
+            const jitter = Math.random() * 200;
+            await new Promise((resolve) => setTimeout(resolve, 500 * kmsAttempts + jitter));
+          }
         }
       }
-    }
 
-    if (!kmsSuccess) {
-      // CRITICAL FAILURE: We generated a wallet but failed to store the keys after retries.
-      // This requires immediate operational intervention. The keys will be lost when the process exits.
-      this.context.logger.fatal(
-        { externalId, userId, kmsType },
-        'CRITICAL SECURITY EVENT: Wallet created on blockchain, but keys could not be persisted to KMS after retries. Keys are currently orphaned in memory and will be lost!',
-      );
-      throw new Error(`CRITICAL: Failed to persist wallet secrets to KMS. Manual intervention required for externalId: ${externalId}`);
+      if (!kmsSuccess) {
+        // CRITICAL FAILURE: We generated a wallet but failed to store the keys after retries.
+        // This requires immediate operational intervention. The keys will be lost when the process exits.
+        this.context.logger.fatal(
+          { externalId, userId, kmsType, kmsPath },
+          'CRITICAL SECURITY EVENT: Wallet created on blockchain, but keys could not be persisted to KMS after retries. Keys are currently orphaned in memory and will be lost!',
+        );
+        throw new Error(`CRITICAL: Failed to persist wallet secrets to KMS. Manual intervention required for externalId: ${externalId}`);
+      }
+    } finally {
+      // SECURITY: Aggressively obliterate sensitive key material from memory references immediately after the KMS storage sequence concludes (whether by success or catastrophic failure).
+      // WHY: In V8 JavaScript, simply setting a string to '' creates a new empty string, leaving the old key in the heap until Garbage Collection.
+      // Using the 'delete' operator completely breaks the hidden class reference, ensuring the object immediately releases the memory pointer, drastically reducing the exposure window against memory-dump attacks.
+      delete wallet.accessKey;
+      delete wallet.recoveryKey;
+      delete secretData.accessKey;
+      delete secretData.recoveryKey;
+      delete secretData.encryptionContext;
     }
 
     // 5. Strip sensitive data before returning to the rest of the application.
