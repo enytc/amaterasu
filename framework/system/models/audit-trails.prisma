@@ -1,5 +1,6 @@
 model AuditTrails {
   id                 String    @id @default(uuid())
+  idempotencyKey     String    @unique
   topic              String
   previousTopic      String?
   previousSchemaName String?
@@ -17,6 +18,7 @@ model AuditTrails {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
+  @@index([idempotencyKey])
   @@index([topic])
   @@index([status])
 }

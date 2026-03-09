@@ -3,6 +3,7 @@ import config from '@config/configuration'; // Global configuration for Kafka to
 import { maskData } from '@framework/helpers/mask-data';
 import { ConsumerPayload, ConsumerResponse, IConsumer } from '@framework/interfaces/consumer'; // Consumer interfaces.
 import { Context } from '@framework/interfaces/context'; // Application context.
+import { TransientConsumerError } from '@framework/kafka/consumer'; // Error class for triggering exponential backoff.
 import { PrismaClient } from '@prisma/client'; // Prisma client for database interactions.
 
 /**
@@ -52,58 +53,102 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
   public async processMessage(context: Context, payload: ConsumerPayload): Promise<ConsumerResponse> {
     const { topic: originalTopic, schemaName, payload: rawPayload, metadata: rawMetadata, error, error_stack: errorStack, partition, offset } = payload.payload;
 
+    const safeTopic = originalTopic || 'unknown-topic';
+    const safeSchemaName = schemaName || 'unknown-schema';
+
+    /**
+     * SAFE METADATA & PAYLOAD PARSING
+     * WHY: If the payload was a Poison Pill (unparseable Avro), the framework sends it here as raw Base64.
+     * Calling JSON.parse directly would crash this consumer, endlessly nesting the DLQ messages.
+     * By wrapping it in a try/catch, we safely preserve the corrupted data.
+     */
+    let metadata: Record<string, any> = {};
+    try {
+      metadata = rawMetadata ? JSON.parse(rawMetadata) : {};
+    } catch {
+      context.logger.warn({ rawMetadata }, 'Failed to parse raw metadata as JSON. Proceeding with raw metadata.');
+      metadata = { _raw: rawMetadata };
+    }
+
+    let parsedPayload: any = {};
+    try {
+      parsedPayload = rawPayload ? JSON.parse(rawPayload) : {};
+    } catch {
+      context.logger.warn('Failed to parse raw payload as JSON. It might be base64 encoded from a raw routing fallback.');
+      parsedPayload = { _raw: rawPayload };
+    }
+
+    /**
+     * DATABASE INTEGRITY GUARD:
+     * If the SQL database isn't injected, we fundamentally cannot process dead letters.
+     * We throw a hard standard Error so the overarching framework crashes the loop and restarts the pod.
+     */
+    if (!context.database) {
+      throw new Error('Mission Critical Dependency Missing: SQL Database is not initialized in context.');
+    }
+
     /**
      * LOOP PROTECTION:
      * If the original topic is the dead-letter topic itself, we have a circular failure.
      * We MUST persist and stop immediately.
      */
-    if (originalTopic === config.data.kafka.deadLetterTopic || originalTopic.endsWith(`-${config.data.kafka.deadLetterTopic}`)) {
-      context.logger.error({ originalTopic, error }, 'Circular DLQ detected. Persisting and stopping.');
+    if (safeTopic === config.data.kafka.deadLetterTopic || safeTopic.endsWith(`-${config.data.kafka.deadLetterTopic}`)) {
+      context.logger.error({ originalTopic: safeTopic, error }, 'Circular DLQ detected. Persisting and stopping.');
 
       const prisma: PrismaClient = context.database!.getClient();
 
-      await prisma.deadLetters.create({
-        data: {
-          topic: originalTopic,
-          schemaName,
-          partition: String(partition),
-          offset: String(offset),
-          payload: rawPayload ? JSON.parse(rawPayload) : {},
-          metadata: rawMetadata ? JSON.parse(rawMetadata) : {},
-          error: error || 'Unknown Error',
-          errorStack: errorStack || '',
-        },
-      });
+      try {
+        await prisma.deadLetters.create({
+          data: {
+            topic: safeTopic,
+            schemaName: safeSchemaName,
+            partition: String(partition || '0'),
+            offset: String(offset || '0'),
+            payload: parsedPayload,
+            metadata: metadata,
+            error: error || 'Unknown Error',
+            errorStack: errorStack || '',
+          },
+        });
+      } catch (dbError) {
+        // WHY: If PostgreSQL is down, we must throw TransientConsumerError so KafkaJS backs off.
+        // If we threw a normal Error, the framework would nest it in another DLQ message.
+        throw new TransientConsumerError(`Failed to persist circular DLQ message to database: ${dbError instanceof Error ? dbError.message : String(dbError)}`);
+      }
 
       return {};
     }
 
-    // Robust parsing of metadata and payload.
-    const metadata = rawMetadata ? JSON.parse(rawMetadata) : {};
-    const parsedPayload = rawPayload ? JSON.parse(rawPayload) : {};
     const retryCount = parseInt(metadata.retries || '0', 10);
+    const isDecodingFailure = error?.startsWith('Decoding Failure:');
 
-    context.logger.info({ originalTopic, schemaName, retryCount }, 'Processing message from Dead Letter Queue...');
+    context.logger.info({ originalTopic: safeTopic, schemaName: safeSchemaName, retryCount }, 'Processing message from Dead Letter Queue...');
     context.logger.debug({ error, payload: maskData(parsedPayload) }, 'DLQ Error and Payload Details');
 
-    // --- CASE A: Terminal Failure (Limit Reached) ---
-    if (retryCount >= this.MAX_RETRIES) {
-      context.logger.warn({ originalTopic, retryCount }, 'Max retries reached. Persisting to SQL dead letters store.');
+    // --- CASE A: Terminal Failure (Limit Reached or Unrecoverable) ---
+    // WHY: A Decoding Failure means the binary is garbage. Replaying it will never magically fix the binary. It's instantly terminal.
+    if (retryCount >= this.MAX_RETRIES || isDecodingFailure) {
+      const reason = isDecodingFailure ? 'Decoding Failure (Unrecoverable)' : 'Max Retries Reached';
+      context.logger.warn({ originalTopic: safeTopic, retryCount, reason }, 'Terminal failure reached. Persisting to SQL dead letters store.');
 
       const prisma: PrismaClient = context.database!.getClient();
 
-      await prisma.deadLetters.create({
-        data: {
-          topic: originalTopic,
-          schemaName,
-          partition: String(partition),
-          offset: String(offset),
-          payload: parsedPayload,
-          metadata,
-          error: error || 'Max Retries Reached',
-          errorStack: errorStack || '',
-        },
-      });
+      try {
+        await prisma.deadLetters.create({
+          data: {
+            topic: safeTopic,
+            schemaName: safeSchemaName,
+            partition: String(partition || '0'),
+            offset: String(offset || '0'),
+            payload: parsedPayload,
+            metadata,
+            error: error || reason,
+            errorStack: errorStack || '',
+          },
+        });
+      } catch (dbError) {
+        throw new TransientConsumerError(`Failed to persist terminal failure to database: ${dbError instanceof Error ? dbError.message : String(dbError)}`);
+      }
 
       return {}; // Stop processing.
     }
@@ -121,9 +166,11 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
     context.logger.info({ retryCount, backoffMs }, `Applying exponential backoff before retry...`);
 
     // Non-blocking wait using a promise-based timeout.
+    // WHY: This blocks the partition consumption for the duration of the backoff.
+    // In extreme scale, a separate DLQ-replayer cronjob is better, but this handles standard transient faults flawlessly.
     await new Promise((resolve) => setTimeout(resolve, backoffMs));
 
-    context.logger.info({ originalTopic, schemaName }, 'Re-publishing message for dynamic retry.');
+    context.logger.info({ originalTopic: safeTopic, schemaName: safeSchemaName }, 'Re-publishing message for dynamic retry.');
 
     /**
      * LOCAL SCHEMA REGISTRATION:
@@ -132,9 +179,18 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
      * This keeps the rest of the framework strict while allowing this specific
      * service to be agnostic.
      */
-    if (context.dataStreaming) {
-      context.logger.info({ schemaName }, 'Registering target schema locally in DLQ processor...');
-      await context.dataStreaming.registerSchemas([schemaName]);
+    if (context.dataStreaming && safeSchemaName !== 'unknown-schema') {
+      context.logger.info({ schemaName: safeSchemaName }, 'Registering target schema locally in DLQ processor...');
+      try {
+        await context.dataStreaming.registerSchemas([safeSchemaName]);
+      } catch (registryError) {
+        throw new TransientConsumerError(
+          `Failed to lazily register schema ${safeSchemaName} during DLQ replay: ${registryError instanceof Error ? registryError.message : String(registryError)}`,
+        );
+      }
+    } else if (safeSchemaName === 'unknown-schema') {
+      // WHY: If we don't know the schema, we cannot publish it back to the typed topic. We must mark it terminal.
+      throw new Error('Cannot dynamically retry message with unknown schema. It will be routed back to DLQ as terminal.');
     }
 
     /**
@@ -143,8 +199,8 @@ export default class DeadLettersProcessorConsumer implements IConsumer {
      * will now find the schema in its local cache and perform the publish.
      */
     return {
-      topic: originalTopic,
-      schemaName,
+      topic: safeTopic,
+      schemaName: safeSchemaName,
       payload: parsedPayload,
       metadata: {
         ...metadata,
