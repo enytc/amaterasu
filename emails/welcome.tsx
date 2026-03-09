@@ -1,5 +1,4 @@
 import { Body, Button, Container, Head, Html, Preview, Section, Text, Tailwind } from '@react-email/components';
-import * as React from 'react';
 import { Header } from '@emails/components/welcome/Header';
 import { Hero } from '@emails/components/welcome/Hero';
 import { Features } from '@emails/components/welcome/Features';

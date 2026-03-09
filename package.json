@@ -17,7 +17,7 @@
     "test:cov": "jest --coverage",
     "prepare": "husky",
     "email:dev": "email dev --dir emails",
-    "email:export": "email export --dir emails --outDir emails/htmls"
+    "email:export": "email export --dir emails --outDir templates"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": "oxlint",
