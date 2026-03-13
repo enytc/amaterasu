@@ -24,23 +24,24 @@ enum Role {
 }
 
 model Users {
-  id              String       @id @default(uuid())
-  authProviderUserId String    @unique
-  email           String       @unique
-  fullName        String
-  displayName     String?
-  avatarUrl       String?
-  documentNumber  String?
-  documentType    DocumentType @default(CPF)
-  country         Country      @default(BR)
-  currency        Currency     @default(BRL)
-  locale          Locale       @default(PT)
-  role            Role         @default(USER)
-  isOnboarded     Boolean      @default(false)
-  isApproved      Boolean      @default(false)
-  isBanned        Boolean      @default(false)
-  fiatRailsActive Boolean      @default(false)
-  dateOfBirth     DateTime?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  id                 String       @id @default(uuid())
+  authProviderUserId String       @unique
+  fiatRailsUserId    String?      @unique
+  email              String       @unique
+  fullName           String
+  displayName        String?
+  avatarUrl          String?
+  documentNumber     String?
+  documentType       DocumentType @default(CPF)
+  country            Country      @default(BR)
+  currency           Currency     @default(BRL)
+  locale             Locale       @default(PT)
+  role               Role         @default(USER)
+  isOnboarded        Boolean      @default(false)
+  isApproved         Boolean      @default(false)
+  isBanned           Boolean      @default(false)
+  fiatRailsActive    Boolean      @default(false)
+  dateOfBirth        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 }
