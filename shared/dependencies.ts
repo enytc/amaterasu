@@ -4,7 +4,7 @@ import { createI18n } from '@framework/dependencies/i18n'; // Factory for intern
 import { Context } from '@framework/interfaces/context'; // Universal execution context.
 import { IDatabase } from '@framework/interfaces/database'; // Database provider contract.
 import { createIdentityProvider } from '@shared/adapters/identity/factory'; // Factory for identity verification provider.
-import { createPaymentRailsProvider } from '@shared/adapters/payment-rails/factory'; // Factory for KYC/Payment provider.
+import { createFiatRailsProvider } from '@shared/adapters/fiat-rails/factory'; // Factory for KYC/Fiat provider.
 
 /**
  * Dependencies
@@ -39,7 +39,7 @@ export class Dependencies {
    * HOW IT WORKS:
    * 1. Boots the I18n system for localization.
    * 2. Connects to the primary PostgreSQL/CockroachDB instance via Prisma.
-   * 3. Instantiates "Safe" providers (Payment Rails & Identity) that don't depend on sensitive KMS secrets at this stage.
+   * 3. Instantiates "Safe" providers (Fiat Rails & Identity) that don't depend on sensitive KMS secrets at this stage.
    *
    * WHY IT WAS IMPLEMENTED THIS WAY:
    * **Order of Operations:** I18n and Database are fundamental dependencies that must be available before any adapter is instantiated.
@@ -60,9 +60,9 @@ export class Dependencies {
 
     // 3. Initialize Domain Providers (Safe ones)
     // WHY: We spread the context to ensure the factory receives the latest object reference.
-    this.context.logger.debug('Started loading Payment Rails provider...');
-    const paymentRailsProvider = createPaymentRailsProvider({ ...this.context, config: this.context.config });
-    this.context.logger.debug('Finished loading Payment Rails provider');
+    this.context.logger.debug('Started loading Fiat Rails provider...');
+    const fiatRailsProvider = createFiatRailsProvider({ ...this.context, config: this.context.config });
+    this.context.logger.debug('Finished loading Fiat Rails provider');
 
     this.context.logger.debug('Started loading Identity provider...');
     const identityProvider = createIdentityProvider({ ...this.context, config: this.context.config });
@@ -74,7 +74,7 @@ export class Dependencies {
       ...this.context,
       i18n,
       database,
-      paymentRailsProvider,
+      fiatRailsProvider,
       identityProvider,
     };
   }

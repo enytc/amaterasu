@@ -61,7 +61,7 @@ export type SaveSignedAgreementResponse = {
  * 3. Handles idempotent requests to payment providers to ensure stable link generation.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
- * **Defense in Depth:** Using multiple providers (Identity + Payment Rails) fulfills complex regulatory requirements.
+ * **Defense in Depth:** Using multiple providers (Identity + Fiat Rails) fulfills complex regulatory requirements.
  * **Fail-Safe Persistence:** Always records the 'sessionId' and 'tosLink' locally to allow the user to resume interrupted flows.
  */
 export class KYCImplementation extends Implementation<Context> {
@@ -130,20 +130,20 @@ export class KYCImplementation extends Implementation<Context> {
     // 3. ToS Navigation Generation.
     let tosLink = existingKYC?.tosLink;
     if (!tosLink) {
-      this.context.logger.info({ userId }, 'No existing Terms of Service link found. Requesting new ToS link from Payment Rails provider...');
+      this.context.logger.info({ userId }, 'No existing Terms of Service link found. Requesting new ToS link from Fiat Rails provider...');
 
-      if (!this.context.paymentRailsProvider) {
-        this.context.logger.error('Critical dependency missing: Payment Rails provider is not initialized in context.');
-        throw new Error('Payment Rails provider not available in context');
+      if (!this.context.fiatRailsProvider) {
+        this.context.logger.error('Critical dependency missing: Fiat Rails provider is not initialized in context.');
+        throw new Error('Fiat Rails provider not available in context');
       }
 
-      // HOW: Passes an idempotency key to prevent accidental duplicate customer records at the payment rails provider.
-      const tosResponse = await this.context.paymentRailsProvider.requestTosLink({
+      // HOW: Passes an idempotency key to prevent accidental duplicate customer records at the fiat rails provider.
+      const tosResponse = await this.context.fiatRailsProvider.requestTosLink({
         idempotency_key: validatedParams.idempotencyKey,
       });
 
       if (!tosResponse || !tosResponse.url) {
-        this.context.logger.error({ userId, tosResponse }, 'Payment Rails provider failed to return a valid ToS URL');
+        this.context.logger.error({ userId, tosResponse }, 'Fiat Rails provider failed to return a valid ToS URL');
         throw new Error('Failed to retrieve a valid ToS link from provider');
       }
 
@@ -193,7 +193,7 @@ export class KYCImplementation extends Implementation<Context> {
   /**
    * saveSignedAgreement
    *
-   * Persists the legal acceptance identifier provided by the payment rails provider.
+   * Persists the legal acceptance identifier provided by the fiat rails provider.
    *
    * HOW IT WORKS:
    * 1. Validates the 'signedAgreementId' length/format.

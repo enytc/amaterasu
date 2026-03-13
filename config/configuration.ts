@@ -93,7 +93,7 @@ const env = cleanEnv(process.env, {
     choices: ['wallet-mock', 'magic'],
     default: 'wallet-mock',
   }),
-  PAYMENT_RAILS_PROVIDER: str({
+  FIAT_RAILS_PROVIDER: str({
     choices: ['bridge'],
     default: 'bridge',
   }),
@@ -191,7 +191,7 @@ interface ExternalProvidersConfig {
   adapters: {
     wallet: string;
     kms: string;
-    paymentRails: string;
+    fiatRails: string;
     identity: string;
   };
   resend: { fromEmail: string; apiKey: string };
@@ -294,7 +294,7 @@ const configurations: IConfiguration = {
     adapters: {
       wallet: env.WALLET_PROVIDER,
       kms: env.KMS_PROVIDER,
-      paymentRails: env.PAYMENT_RAILS_PROVIDER,
+      fiatRails: env.FIAT_RAILS_PROVIDER,
       identity: env.IDENTITY_PROVIDER,
     },
     resend: {

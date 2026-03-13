@@ -1,13 +1,13 @@
 /**
- * IPaymentRailsProvider
+ * IFiatRailsProvider
  *
- * Abstract contract for managing KYC/Onboarding lifecycles within payment ecosystems.
+ * Abstract contract for managing KYC/Onboarding lifecycles within fiat currency ecosystems.
  *
  * WHY:
  * 1. **Compliance Agility:** Allows switching between banking/KYC providers (e.g., Bridge) without modifying business domains.
- * 2. **Type Safety:** Ensures all payment-related onboarding flows handle IDs and URLs consistently.
+ * 2. **Type Safety:** Ensures all fiat-related onboarding flows handle IDs and URLs consistently.
  */
-export interface IPaymentRailsProvider {
+export interface IFiatRailsProvider {
   /**
    * requestKYCData
    * HOW: Submits a verification request to the provider and retrieves the current onboarding state.

@@ -54,8 +54,8 @@ help: ## Show this help message
 
 # --- Development Workflow ---
 
-editor: ## Open the project in VS Code with the correct workspace context
-	@code amaterasu.code-workspace
+editor: ## Open the project in Antigravity with the correct workspace context
+	@antigravity amaterasu.code-workspace
 
 setup: ## Initialize the environment: generate keys, configs, and DB schema
 	@./framework/scripts/setup.sh

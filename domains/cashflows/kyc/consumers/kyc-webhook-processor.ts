@@ -77,6 +77,8 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
     const kycStatus = kycStatusMap[status] || KYCStatus.NOT_STARTED;
     const isApproved = kycStatus === KYCStatus.APPROVED;
 
+    const approvedAt = isApproved ? new Date() : undefined;
+
     context.logger.debug({ userId, mappedStatus: kycStatus, isApproved }, 'Executing atomic database reconciliation for KYC state...');
 
     // 3. Atomic State Reconciliation.
@@ -89,10 +91,12 @@ export default class KYCWebhookProcessorConsumer implements IConsumer {
           userId,
           sessionId,
           kycStatus,
+          approvedAt,
         },
         update: {
           sessionId,
           kycStatus,
+          approvedAt,
         },
       }),
       // HOW: Promotes the user to 'approved' status, unlocking financial gateway access.

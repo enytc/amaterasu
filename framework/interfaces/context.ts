@@ -9,7 +9,7 @@ import { IMemoryDatabase } from '@framework/interfaces/memory'; // Import the me
 // Module imports
 import { CronJobCheckpoint } from '@framework/helpers/cronjob-checkpoint'; // Import the cron checkpoint helper to persist the state of long-running background tasks.
 import { IIdentityProvider } from '@shared/adapters/identity/interface'; // Import the identity provider interface to handle external KYC and authentication services.
-import { IPaymentRailsProvider } from '@shared/adapters/payment-rails/interface'; // Import the payment provider interface to abstract interaction with external financial networks.
+import { IFiatRailsProvider } from '@shared/adapters/fiat-rails/interface'; // Import the fiat provider interface to abstract interaction with external financial networks.
 import { IDataLoaders } from '@shared/helpers/dataloaders'; // Import GraphQL DataLoaders to solve the N+1 query problem by batching and caching database requests.
 import { RedisPubSub } from 'graphql-redis-subscriptions'; // Import the Redis-backed PubSub engine to enable scalable, real-time GraphQL subscriptions across multiple nodes.
 import pino from 'pino/pino'; // Import the Pino logger type to ensure structured, high-performance logging throughout the request lifecycle.
@@ -84,9 +84,9 @@ export type Context = {
 
   /**
    * Provider for financial transaction execution.
-   * WHY: Decouples the core business logic from specific payment network implementations.
+   * WHY: Decouples the core business logic from specific fiat network implementations.
    */
-  paymentRailsProvider?: IPaymentRailsProvider;
+  fiatRailsProvider?: IFiatRailsProvider;
 
   /**
    * Provider for person/entity identification.

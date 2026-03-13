@@ -1,13 +1,13 @@
 // Application imports
 import { maskData } from '@framework/helpers/mask-data'; // Utility to strip PII from logs. WHY: Ensures AML compliance in our internal tracing.
 import { Context } from '@framework/interfaces/context'; // Universal execution context. WHY: Provides access to standard logging and environment.
-import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Abstract contract and DTOs. WHY: Defines the schema for our integration.
+import { IFiatRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/fiat-rails/interface'; // Abstract contract and DTOs. WHY: Defines the schema for our integration.
 import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local configuration. WHY: Provides validated API credentials.
 
 /**
- * BridgePaymentRailsProvider
+ * BridgeFiatRailsProvider
  *
- * Concrete implementation of the 'IPaymentRailsProvider' contract using the Bridge.xyz API.
+ * Concrete implementation of the 'IFiatRailsProvider' contract using the Bridge.xyz API.
  *
  * HOW IT WORKS:
  * Communicates with Bridge via REST (HTTP/JSON) to manage user KYC onboarding links and Terms of Service (ToS) acceptance.
@@ -16,7 +16,7 @@ import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local 
  * 1. **Encapsulation:** Completely hides Bridge-specific API details (URLs, Headers, Endorsements) from the domain consumers.
  * 2. **Resilience:** Implements robust error mapping and technical failure logging for observability.
  */
-export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
+export class BridgeFiatRailsProvider implements IFiatRailsProvider {
   private readonly context: Context; // Ref to the global context. WHY: Essential for traceable background operations.
 
   /**

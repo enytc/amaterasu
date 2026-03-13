@@ -13,7 +13,7 @@ Our architecture is strictly decoupled:
 - **API Gateways (`/gateways`)**: Handle edge traffic (GraphQL, Webhooks/REST), authentication, rate-limiting, and request sanitization. They contain **zero** business logic. They simply construct the context and delegate to implementations.
 - **Business Domains (`/domains`)**: The core of the application. Each domain is completely self-contained with its own configurations, translations (locales), database schemas (models), logic (implementations), and entrypoints (consumers, cronjobs, tasks, gRPC services).
 - **Core Framework (`/framework`)**: Our proprietary, hyper-optimized runtime engine. It abstracts away the complexity of database connections, message streaming (Kafka), caching (Redis), distributed locking, logging, observability (Sentry), and gRPC/GraphQL server lifecycles.
-- **Shared Modules (`/shared`)**: Adapters for external providers (KMS, Wallets, Payment Rails) and generic helper utilities used across domains.
+- **Shared Modules (`/shared`)**: Adapters for external providers (KMS, Wallets, Fiat Rails) and generic helper utilities used across domains.
 
 ---
 
