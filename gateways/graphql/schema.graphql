@@ -327,7 +327,7 @@ type Mutation {
   """
   A mutation to create a new account or login into an already created.
   """
-  loginOrSignup(fullName: String!, email: String!, locale: Locale!, providerUserId: String!, identityToken: String!): LoginOrSignupResponse
+  loginOrSignup(fullName: String!, email: String!, locale: Locale!, authProviderUserId: String!, identityToken: String!): LoginOrSignupResponse
   """
   A mutation to logout from the application.
   """

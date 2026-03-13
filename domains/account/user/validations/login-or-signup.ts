@@ -16,6 +16,6 @@ export const LoginOrSingupValidation = z.object({
   fullName: z.string().min(1).max(255),
   email: z.string().email(), // HOW: Enforces standard RFC 5322 email formatting.
   locale: z.enum(Object.values(Locale) as [string, ...string[]]), // HOW: Restricts to supported system locales.
-  providerUserId: z.string().min(1), // WHY: Essential for mapping to external identity providers (Apple).
+  authProviderUserId: z.string().min(1), // WHY: Essential for mapping to external identity providers (Apple).
   identityToken: z.string().min(1), // WHY: Required for cryptographic proof of identity.
 });

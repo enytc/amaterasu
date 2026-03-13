@@ -25,7 +25,7 @@ enum Role {
 
 model Users {
   id              String       @id @default(uuid())
-  providerUserId  String       @unique
+  authProviderUserId String    @unique
   email           String       @unique
   fullName        String
   displayName     String?

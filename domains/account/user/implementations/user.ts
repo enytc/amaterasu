@@ -24,7 +24,7 @@ export type LoginOrSignupRequest = {
   fullName: string;
   email: string;
   locale: Locale;
-  providerUserId: string;
+  authProviderUserId: string;
   identityToken: string;
 };
 
@@ -346,7 +346,7 @@ export class UserImplementation extends Implementation<Context> {
    * HOW IT WORKS:
    * 1. Validates input schema.
    * 2. Verifies the Apple identity token cryptographically.
-   * 3. Upserts the user record in the database based on the 'providerUserId'.
+   * 3. Upserts the user record in the database based on the 'authProviderUserId'.
    * 4. Issues a signed JWS token containing the user identity and roles.
    *
    * WHY IT WAS IMPLEMENTED THIS WAY:
@@ -359,23 +359,23 @@ export class UserImplementation extends Implementation<Context> {
 
     const validatedParams = (await validateInput(ValidatorMode.GraphQL, LoginOrSingupValidation, params)) as LoginOrSignupRequest;
 
-    this.context.logger.info({ providerUserId: validatedParams.providerUserId }, 'Parameters validated, initiating cryptographic Apple token verification...');
+    this.context.logger.info({ authProviderUserId: validatedParams.authProviderUserId }, 'Parameters validated, initiating cryptographic Apple token verification...');
 
     // WHY: Cryptographic proof of identity from the hardware provider.
     await verifyAppleIdentityToken(AppleAuthMode.GraphQL, validatedParams.identityToken, this.context.config.providers.appStore.bundleId, this.context.logger);
 
-    this.context.logger.info({ providerUserId: validatedParams.providerUserId }, 'Apple identity token successfully verified. Syncing user record with database...');
+    this.context.logger.info({ authProviderUserId: validatedParams.authProviderUserId }, 'Apple identity token successfully verified. Syncing user record with database...');
 
     // HOW: Standardizes user creation/retrieval for a seamless 'start' experience.
     const user = await this.prisma.users.upsert({
-      where: { providerUserId: validatedParams.providerUserId },
+      where: { authProviderUserId: validatedParams.authProviderUserId },
       update: {
         email: validatedParams.email,
         fullName: validatedParams.fullName,
         locale: validatedParams.locale,
       },
       create: {
-        providerUserId: validatedParams.providerUserId,
+        authProviderUserId: validatedParams.authProviderUserId,
         email: validatedParams.email,
         fullName: validatedParams.fullName,
         locale: validatedParams.locale,
