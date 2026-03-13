@@ -30,6 +30,7 @@
     "@grpc/grpc-js": "^1.14.3",
     "@grpc/proto-loader": "^0.8.0",
     "@hono/node-server": "^1.19.2",
+    "@infisical/sdk": "^5.0.0",
     "@kafkajs/confluent-schema-registry": "^3.3.0",
     "@prisma/client": "^6.16.1",
     "@sentry/esbuild-plugin": "^5.1.1",

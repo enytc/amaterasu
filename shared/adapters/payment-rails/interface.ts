@@ -11,12 +11,14 @@ export interface IPaymentRailsProvider {
   /**
    * requestKYCData
    * HOW: Submits a verification request to the provider and retrieves the current onboarding state.
+   * WHY: Centralizes the acquisition of compliance metadata required for account activation.
    */
   requestKYCData(options: RequestKYCDataOptions): Promise<KYCDataResponse>;
 
   /**
    * requestTosLink
    * HOW: Generates a temporary, secure URL for the user to sign the provider's Terms of Service.
+   * WHY: Required by external banking partners to ensure legal compliance before processing funds.
    */
   requestTosLink(options: RequestTosLinkOptions): Promise<TosLinkResponse>;
 }
@@ -25,45 +27,24 @@ export interface IPaymentRailsProvider {
  * Parameters for requesting KYC data.
  */
 export type RequestKYCDataOptions = {
-  /**
-   * The email address of the individual.
-   */
-  email: string;
-
-  /**
-   * The full name of the individual.
-   */
-  full_name: string;
-
-  /**
-   * Unique idempotency key to prevent duplicate requests.
-   */
-  idempotency_key: string;
-
-  /**
-   * The URL to redirect the user after the KYC process is completed.
-   */
-  redirect_uri: string;
+  email: string; // HOW: Validated email string. WHY: Primary contact for the financial account.
+  full_name: string; // HOW: Legal name of the user. WHY: Required for AML (Anti-Money Laundering) checks.
+  idempotency_key: string; // HOW: UUID generated per request. WHY: Prevents duplicate account creation or charges.
+  redirect_uri: string; // HOW: FQDN URL. WHY: Return path for the user after finishing the third-party UI.
 };
 
 /**
  * Parameters for requesting a ToS link.
  */
 export type RequestTosLinkOptions = {
-  /**
-   * Unique idempotency key to prevent duplicate requests.
-   */
-  idempotency_key: string;
+  idempotency_key: string; // HOW: Random unique string. WHY: Ensures a single ToS link is generated per operation.
 };
 
 /**
  * Unified representation of a ToS link response.
  */
 export type TosLinkResponse = {
-  /**
-   * The URL for the user to accept the Terms of Service.
-   */
-  url: string;
+  url: string; // HOW: Authenticated HTTPS URL. WHY: Secure entry point for the user's legal agreement flow.
 };
 
 /**
@@ -71,48 +52,13 @@ export type TosLinkResponse = {
  * Based on the Bridge API response structure.
  */
 export type KYCDataResponse = {
-  /**
-   * The unique identifier assigned by the provider.
-   */
-  id: string;
-
-  /**
-   * The full name of the individual.
-   */
-  full_name: string;
-
-  /**
-   * The email address of the individual.
-   */
-  email: string;
-
-  /**
-   * The type of account (e.g., individual).
-   */
-  type: string;
-
-  /**
-   * The URL for the user to complete the KYC process.
-   */
-  kyc_link: string;
-
-  /**
-   * The URL for the user to accept the Terms of Service.
-   */
-  tos_link: string;
-
-  /**
-   * The current status of the KYC process.
-   */
-  kyc_status: string;
-
-  /**
-   * The current status of the ToS acceptance.
-   */
-  tos_status: string;
-
-  /**
-   * The unique customer identifier assigned by Bridge.
-   */
-  customer_id: string;
+  id: string; // HOW: Provider GUID. WHY: Internal reference for the KYC request.
+  full_name: string; // HOW: Canonical user name. WHY: Mirror of submitted data for verification.
+  email: string; // HOW: Standard email format. WHY: Mirror of submitted data.
+  type: string; // HOW: 'individual' | 'business'. WHY: Defines the legal entity type.
+  kyc_link: string; // HOW: HTTPS URL. WHY: Direct endpoint for the verification interface.
+  tos_link: string; // HOW: HTTPS URL. WHY: Direct endpoint for the Terms of Service interface.
+  kyc_status: string; // HOW: 'pending' | 'active' | 'denied'. WHY: Current lifecycle stage of the verification.
+  tos_status: string; // HOW: 'signed' | 'not_signed'. WHY: Current signature state.
+  customer_id: string; // HOW: External banking identifier. WHY: Permanent handle for fund processing.
 };

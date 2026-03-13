@@ -102,7 +102,7 @@ const env = cleanEnv(process.env, {
     default: 'didit',
   }),
   KMS_PROVIDER: str({
-    choices: ['doppler', 'kms-mock'],
+    choices: ['infisical', 'kms-mock'],
     default: 'kms-mock',
   }),
 

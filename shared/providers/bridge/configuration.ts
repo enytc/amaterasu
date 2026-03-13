@@ -1,5 +1,5 @@
 // Module imports
-import { cleanEnv, str } from 'envalid'; // Industry-standard utility for safe environment variable parsing.
+import { cleanEnv, str } from 'envalid'; // Industry-standard utility for safe environment variable parsing. WHY: Ensures a strict schema for ENV access.
 
 /**
  * IBridgeConfiguration
@@ -11,9 +11,9 @@ import { cleanEnv, str } from 'envalid'; // Industry-standard utility for safe e
  * 2. **Security:** Separates sensitive API keys from the general system config to prevent accidental exposure.
  */
 export interface IBridgeConfiguration {
-  url: string; // The base URL for the Bridge API (Sandbox or Production).
-  apiKey: string; // Secret key for bearer authentication.
-  endorsements: string[]; // List of specific Bridge endorsements required for our account type.
+  url: string; // HOW: FQDN string. WHY: The base URL for the Bridge API (Sandbox or Production).
+  apiKey: string; // HOW: UUID or Bearer token. WHY: Secret key for bearer authentication.
+  endorsements: string[]; // HOW: Array of strings. WHY: Specific Bridge endorsements required for our account type.
 }
 
 /**
@@ -35,14 +35,16 @@ let cachedConfig: IBridgeConfiguration | null = null;
  * **Fail-Fast:** The system should crash during bootstrap if critical integration credentials are missing or malformed.
  */
 const getValidatedConfig = (): IBridgeConfiguration => {
+  // HOW: Check the internal singleton to see if validation was already performed.
   if (!cachedConfig) {
     // WHY: Isolating Bridge envs ensures that validation errors are specific and easy to debug.
     const env = cleanEnv(process.env, {
-      BRIDGE_URL: str(),
-      BRIDGE_API_KEY: str(),
-      BRIDGE_ENDORSEMENTS: str(),
+      BRIDGE_URL: str(), // WHY: Required to route API calls to the Bridge gateway.
+      BRIDGE_API_KEY: str(), // WHY: Required to authorize our requests against Bridge.
+      BRIDGE_ENDORSEMENTS: str(), // WHY: Defines the legal permissions for our Bridge customer accounts.
     });
 
+    // HOW: Map the validated 'envalid' object to our internal interface.
     cachedConfig = {
       url: env.BRIDGE_URL,
       apiKey: env.BRIDGE_API_KEY,
@@ -50,6 +52,7 @@ const getValidatedConfig = (): IBridgeConfiguration => {
     };
   }
 
+  // WHY: Returns the validated and potentially cached configuration object.
   return cachedConfig;
 };
 
@@ -65,6 +68,7 @@ const getValidatedConfig = (): IBridgeConfiguration => {
  * **Resource Efficiency:** Avoids performing regex/validation work unless the service actually intends to call the Bridge API.
  */
 export const bridgeConfig: IBridgeConfiguration = {
+  // HOW: Use direct proxy getters to trigger validation on demand.
   get url() {
     return getValidatedConfig().url;
   },

@@ -31,16 +31,9 @@ export interface IWalletProvider {
  * Unified representation of a created wallet group.
  */
 export type CreatedWalletGroup = {
-  /**
-   * The unique identifier assigned by the provider.
-   */
-  id: string;
-
-  /**
-   * Metadata associated with the wallet group.
-   */
+  id: string; // HOW: Provider-specific GUID. WHY: Unique handle for the logical wallet collection.
   metadata: {
-    resourceId: string;
+    resourceId: string; // HOW: Local system ID. WHY: Links the external group to our internal domain models.
   };
 };
 
@@ -49,60 +42,22 @@ export type CreatedWalletGroup = {
  * Maps to generic concepts that most providers support.
  */
 export type CreateWalletOptions = {
-  /**
-   * The customer-provided resource ID for the wallet.
-   */
-  resourceId: string;
-
-  /**
-   * The ID of the wallet group this wallet will belong to.
-   */
-  walletGroupId: string;
-
-  /**
-   * The hashed passcode or context for TEE encryption.
-   */
-  encryptionContext: string;
+  resourceId: string; // HOW: UUID or identifier. WHY: Tracks the wallet back to a specific user or asset.
+  walletGroupId: string; // HOW: Parent GUID. WHY: Ensures correct ownership hierarchy in custodial systems.
+  encryptionContext: string; // HOW: Hashed passcode or context string. WHY: Required for TEE-backed key derivation.
 };
 
 /**
  * Unified representation of a created wallet.
  */
 export type CreatedWallet = {
-  /**
-   * The unique identifier assigned by the provider.
-   */
-  id: string;
-
-  /**
-   * The public blockchain address of the wallet.
-   */
-  publicAddress: string;
-
-  /**
-   * The network the wallet was created on.
-   */
-  network: string;
-
-  /**
-   * The wallet group ID this wallet belongs to.
-   */
-  walletGroupId?: string;
-
-  /**
-   * The access key for the wallet.
-   */
-  accessKey?: string;
-
-  /**
-   * The recovery key for the wallet.
-   */
-  recoveryKey?: string;
-
-  /**
-   * Metadata associated with the wallet.
-   */
+  id: string; // HOW: External GUID. WHY: Permanent reference for the wallet in the provider API.
+  publicAddress: string; // HOW: 0x-prefixed hex. WHY: The on-chain address for receiving and tracking funds.
+  network: string; // HOW: Chain identifier (e.g. 'ethereum-sepolia'). WHY: Ensures transactions are routed to the correct blockchain.
+  walletGroupId?: string; // HOW: Parent ID. WHY: Optional reference to the containing wallet group.
+  accessKey?: string; // HOW: Encrypted string. WHY: Temporary access key for cryptographic operations.
+  recoveryKey?: string; // HOW: Encrypted string. WHY: Emergency key for restoring access to the wallet.
   metadata?: {
-    resourceId: string;
+    resourceId: string; // HOW: Domain identifier. WHY: Cross-referencing ID for audit and logging.
   };
 };

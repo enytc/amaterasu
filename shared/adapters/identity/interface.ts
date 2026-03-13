@@ -11,6 +11,7 @@ export interface IIdentityProvider {
   /**
    * createSession
    * HOW: Orchestrates the initialization of a verification flow with the upstream provider.
+   * WHY: Returns standardized session details to allow the frontend to coordinate the KYC UI independently.
    */
   createSession(vendorData: string): Promise<IdentitySessionResponse>;
 }
@@ -20,8 +21,8 @@ export interface IIdentityProvider {
  * WHY: Standardized DTO for passing verification session details to the frontend or other services.
  */
 export type IdentitySessionResponse = {
-  sessionId: string; // The provider's internal session identifier.
-  sessionToken: string; // Temporary token for client-side SDK initialization.
-  verificationUrl: string; // Direct link for the user to complete the KYC process.
-  status: string; // Initial status of the verification (e.g., 'created').
+  sessionId: string; // HOW: GUID/UUID string. WHY: The provider's internal session identifier for tracking.
+  sessionToken: string; // HOW: JWT or proprietary string. WHY: Temporary token for client-side SDK initialization.
+  verificationUrl: string; // HOW: HTTPS link. WHY: Direct link for the user to complete the KYC process.
+  status: string; // HOW: Enum-like string. WHY: Initial status of the verification (e.g., 'created').
 };

@@ -18,7 +18,7 @@ We strictly align our support with the LTS (Long Term Support) lifecycle of our 
 
 - **Runtime:** Node.js v22.19.0 (LTS)
 - **Database:** Prisma ORM v6.x
-- **Secrets:** Doppler (Managed Service)
+- **Secrets:** Infisical (Managed Service)
 
 ---
 
@@ -54,6 +54,6 @@ Instead, report the vulnerability directly to the Lead Architect via a secure di
 To understand our threat model and why certain PRs might be rejected, please review the absolute rules governing this repository (detailed in `README.md`):
 
 1.  **Zero Vulnerability Tolerance:** Our CI/CD pipeline enforces a strict zero-tolerance policy. Code cannot be merged or deployed if `npm audit` flags any vulnerabilities. You are responsible for patching dependencies on your branches.
-2.  **Cryptographic Isolation:** JWS signing keys and external provider secrets (e.g., Magic, Bridge) are strictly isolated using Doppler's environment and project scoping. Services are only provisioned with Doppler Service Tokens that grant access to the exact subset of secrets required for their specific domain. Do not attempt to bypass these restrictions.
+2.  **Cryptographic Isolation:** JWS signing keys and external provider secrets (e.g., Magic, Bridge) are strictly isolated using Infisical's environment and project scoping. Services are only provisioned with Infisical Machine Identity credentials that grant access to the exact subset of secrets required for their specific domain. Do not attempt to bypass these restrictions.
 3.  **Principle of Least Privilege:** Production containers execute as unprivileged users (`node`), use hardened base images (`bookworm-slim`), and mount only the specific secrets required.
 4.  **No Any Types:** Absolute type safety is enforced across the codebase to prevent silent coercion and prototype pollution attacks.

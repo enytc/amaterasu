@@ -1,8 +1,8 @@
 // Application imports
-import { maskData } from '@framework/helpers/mask-data'; // Utility to strip PII from logs.
-import { Context } from '@framework/interfaces/context'; // Universal execution context for logging and dependency resolution.
-import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Abstract contract and DTOs.
-import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local provider environment settings.
+import { maskData } from '@framework/helpers/mask-data'; // Utility to strip PII from logs. WHY: Ensures AML compliance in our internal tracing.
+import { Context } from '@framework/interfaces/context'; // Universal execution context. WHY: Provides access to standard logging and environment.
+import { IPaymentRailsProvider, KYCDataResponse, RequestKYCDataOptions, RequestTosLinkOptions, TosLinkResponse } from '@shared/adapters/payment-rails/interface'; // Abstract contract and DTOs. WHY: Defines the schema for our integration.
+import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local configuration. WHY: Provides validated API credentials.
 
 /**
  * BridgePaymentRailsProvider
@@ -17,7 +17,7 @@ import { bridgeConfig } from '@shared/providers/bridge/configuration'; // Local 
  * 2. **Resilience:** Implements robust error mapping and technical failure logging for observability.
  */
 export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
-  private readonly context: Context; // Ref to the global context for tracing and logging.
+  private readonly context: Context; // Ref to the global context. WHY: Essential for traceable background operations.
 
   /**
    * constructor
@@ -42,37 +42,47 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
    * 2. **Security:** Masks user PII (names, emails) in DEBUG logs to maintain compliance while allowing tracing.
    */
   public async requestKYCData(options: RequestKYCDataOptions): Promise<KYCDataResponse> {
-    const config = bridgeConfig; // WHY: Lazily validates ENV variables on first access.
+    // HOW: Retrieve the validated configuration object (triggers validation if first access).
+    const config = bridgeConfig;
 
+    // HOW: Log the request parameters after stripping sensitive PII from the trace.
     this.context.logger.debug({ options: maskData(options) }, 'Requesting KYC data from Bridge');
 
+    // HOW: Perform an asynchronous POST request to the vendor's 'kyc_links' endpoint.
     const response = await fetch(`${config.url}/kyc_links`, {
-      method: 'POST',
+      method: 'POST', // WHY IT WAS IMPLEMENTED THIS WAY: Financial link creation requires state mutation.
       headers: {
         'Api-Key': config.apiKey, // WHY: Authenticates our platform with Bridge.
-        'Content-Type': 'application/json',
+        'Content-Type': 'application/json', // WHY: Mandatory for JSON-based REST APIs.
         'Idempotency-Key': options.idempotency_key, // WHY: Prevents double-processing on network retries.
       },
       body: JSON.stringify({
-        email: options.email,
-        type: 'individual', // HOW: We currently only support individual account types.
-        full_name: options.full_name,
-        endorsements: config.endorsements, // HOW: Specific permissions required for this account.
-        redirect_uri: options.redirect_uri,
+        email: options.email, // HOW: Plaintext email. WHY: Primary identity handle for Bridge.
+        type: 'individual', // HOW: Hardcoded 'individual'. WHY: We currently only support individual account types.
+        full_name: options.full_name, // HOW: Legal name. WHY: Required for the KYC verification flow.
+        endorsements: config.endorsements, // HOW: Specific permissions. WHY: Required to access Bridge financial features.
+        redirect_uri: options.redirect_uri, // HOW: Callback URL. WHY: Instructs Bridge where to return the user.
       }),
     });
 
+    // HOW: Check the response status against the 'ok' boolean (2xx range).
     if (!response.ok) {
+      // HOW: Attempt to parse the error body if one exists.
       const errorBody = await response.json().catch(() => ({}));
 
       // WHY: We log technical details for developers but throw a generic message for security.
+      // HOW: Output the raw error payload to the debug log for troubleshooting.
       this.context.logger.debug({ error: errorBody }, 'Bridge KYC technical failure details');
+      // HOW: Log an error status to the primary system logger.
       this.context.logger.error({ status: response.status }, 'Bridge KYC request failed');
 
+      // WHY: Throwing an explicit error prevents the system from processing an undefined state.
       throw new Error(`Bridge API error ${response.status}`);
     }
 
+    // HOW: Cast the successful JSON response to our standardized response type.
     const data = (await response.json()) as KYCDataResponse;
+    // WHY: Returns the data to the caller for further domain processing.
     return data;
   }
 
@@ -89,34 +99,46 @@ export class BridgePaymentRailsProvider implements IPaymentRailsProvider {
    * that must be handled separately from identity verification.
    */
   public async requestTosLink(options: RequestTosLinkOptions): Promise<TosLinkResponse> {
+    // HOW: Ensure configuration is available.
     const config = bridgeConfig;
 
+    // HOW: Trace the request with PII masking.
     this.context.logger.debug({ options: maskData(options) }, 'Requesting ToS link from Bridge');
 
+    // HOW: Execute the request to the ToS link generation endpoint.
     const response = await fetch(`${config.url}/customers/tos_links`, {
-      method: 'POST',
+      method: 'POST', // WHY: State mutation required.
       headers: {
-        'Api-Key': config.apiKey,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': options.idempotency_key,
+        'Api-Key': config.apiKey, // WHY: Authorized caller verification.
+        'Content-Type': 'application/json', // WHY: Standard protocol.
+        'Idempotency-Key': options.idempotency_key, // WHY: Guard against duplicate agreements.
       },
     });
 
+    // HOW: Handle non-2xx response codes.
     if (!response.ok) {
+      // HOW: Capture error body for debugging.
       const errorBody = await response.json().catch(() => ({}));
+      // HOW: Log the specific technical failure to the debug stream.
       this.context.logger.debug({ error: errorBody }, 'Bridge ToS link technical failure details');
+      // HOW: Log a summary error to the execution trail.
       this.context.logger.error({ status: response.status }, 'Bridge ToS link request failed');
+      // WHY: Stop execution on failure.
       throw new Error(`Bridge API error ${response.status}`);
     }
 
+    // HOW: Unpack the response payload.
     const result = (await response.json()) as TosLinkResponse;
 
+    // HOW: Perform a defensive property check on the expected 'url' key.
     if (!result || !result.url) {
       // WHY: Defensive check to ensure the external vendor didn't return a malformed success response.
       this.context.logger.error('Bridge ToS link response missing "url" property');
+      // WHY: Prevents returning a null URL to the client.
       throw new Error('Bridge ToS link response missing "url" property');
     }
 
+    // WHY: Returns the secure legal signing URL.
     return result;
   }
 }

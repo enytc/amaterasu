@@ -1,5 +1,5 @@
 // Module imports
-import { cleanEnv, str } from 'envalid'; // industry-standard utility for safe environment variable parsing.
+import { cleanEnv, str } from 'envalid'; // industry-standard utility for safe environment variable parsing. WHY: Prevents illegal runtime states due to missing ENV vars.
 
 /**
  * IMagicConfiguration
@@ -11,8 +11,8 @@ import { cleanEnv, str } from 'envalid'; // industry-standard utility for safe e
  * 2. **Provider Isolation:** Ensures that Magic-specific keys are only loaded and validated when the Magic adapter is active.
  */
 export interface IMagicConfiguration {
-  url: string; // The base URL for the Magic Labs API.
-  secretKey: string; // Secret key for authenticating management API requests (x-magic-secret-key).
+  url: string; // HOW: FQDN string. WHY: The base URL for the Magic Labs API.
+  secretKey: string; // HOW: Private string. WHY: Secret key for authenticating management API requests (x-magic-secret-key).
 }
 
 /**
@@ -34,18 +34,22 @@ let cachedConfig: IMagicConfiguration | null = null;
  * **Fail-Fast Policy:** We must ensure the provider has valid credentials before attempting any cryptographic wallet operations.
  */
 const getValidatedConfig = (): IMagicConfiguration => {
+  // HOW: Check the internal singleton for cached configuration.
   if (!cachedConfig) {
+    // HOW: Clean and validate the process environment using the defined schema.
     const env = cleanEnv(process.env, {
       MAGIC_URL: str(), // WHY: Identifying the Magic endpoint is non-negotiable for wallet operations.
-      MAGIC_SECRET_KEY: str(),
+      MAGIC_SECRET_KEY: str(), // WHY: Authorizes our application to perform administrative wallet actions.
     });
 
+    // HOW: Map the validated environment variables to the internal configuration object.
     cachedConfig = {
       url: env.MAGIC_URL,
       secretKey: env.MAGIC_SECRET_KEY,
     };
   }
 
+  // WHY: Returns the safe, validated configuration singleton.
   return cachedConfig;
 };
 
@@ -61,6 +65,7 @@ const getValidatedConfig = (): IMagicConfiguration => {
  * **Efficiency:** Prevents the system from failing during bootstrap if Magic is configured but not actively used in the current service context.
  */
 export const magicConfig: IMagicConfiguration = {
+  // HOW: Proxies property access to the validation logic on-demand.
   get url() {
     return getValidatedConfig().url;
   },

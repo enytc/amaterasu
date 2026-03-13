@@ -2,6 +2,7 @@
 import { PrismaClient, WalletGroupType, WalletStatus, WalletType } from '@prisma/client'; // WHY: Database types for strict wallet state transitions and categorization.
 
 // Application imports
+import { maskData } from '@framework/helpers/mask-data'; // WHY: Security utility to prevent logging unencrypted sensitive information.
 import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base logic and mode classification.
 import { createKMSProvider } from '@shared/adapters/kms/factory'; // WHY: Factory to instantiate secure key management adapters.
@@ -9,7 +10,6 @@ import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface'; // WHY: 
 import { createWalletProvider } from '@shared/adapters/wallet/factory'; // WHY: Factory for blockchain-agnostic wallet operations.
 import { CreatedWallet, IWalletProvider } from '@shared/adapters/wallet/interface'; // Unified wallet representation from provider.
 import { generateHashedContext } from '@shared/helpers/hashed-context'; // WHY: Helper to create deterministic, salted entropy for key derivation.
-import { maskData } from '@framework/helpers/mask-data'; // WHY: Security utility to prevent logging unencrypted sensitive information.
 
 /**
  * VaultParams
@@ -224,14 +224,13 @@ export class WalletImplementation extends Implementation<Context> {
 
     // WHY: A user can own multiple Vault wallets. Using strictly the `userId` as the KMS path would overwrite
     // the previous vault's keys, permanently destroying access to the old wallet's assets.
-    // We bind the KMS path cryptographically to both the user and the specific wallet instance.
-    const kmsPath = `${userId}/${externalId}`;
+    // [!] NOTE: Path selection is now handled internally by the KMS provider to standardize security across domains.
 
     try {
       while (!kmsSuccess && kmsAttempts < maxKmsAttempts) {
         kmsAttempts++;
         try {
-          await this.kmsProvider.storeSecret(kmsType, kmsPath, secretData);
+          await this.kmsProvider.storeSecret(userId, kmsType, secretData);
           kmsSuccess = true;
           this.context.logger.info({ externalId, kmsType, attempt: kmsAttempts }, 'Wallet secrets securely anchored in KMS');
         } catch (error) {
@@ -252,7 +251,7 @@ export class WalletImplementation extends Implementation<Context> {
         // CRITICAL FAILURE: We generated a wallet but failed to store the keys after retries.
         // This requires immediate operational intervention. The keys will be lost when the process exits.
         this.context.logger.fatal(
-          { externalId, userId, kmsType, kmsPath },
+          { externalId, userId, kmsType },
           'CRITICAL SECURITY EVENT: Wallet created on blockchain, but keys could not be persisted to KMS after retries. Keys are currently orphaned in memory and will be lost!',
         );
         throw new Error(`CRITICAL: Failed to persist wallet secrets to KMS. Manual intervention required for externalId: ${externalId}`);
