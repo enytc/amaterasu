@@ -1,0 +1,12 @@
+@namespace("com.enytc.amaterasu.cashflows.operator.v1")
+protocol Webhook {
+  record Event {
+    string api_version;
+    string event_id;
+    string event_category;
+    string event_type;
+    string event_object;
+    union { null, string } event_object_changes = null;
+    string event_created_at;
+  }
+}

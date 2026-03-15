@@ -42,8 +42,9 @@ export class BridgeFiatRailsProvider implements IFiatRailsProvider {
    * 2. **Security:** Masks user PII (names, emails) in DEBUG logs to maintain compliance while allowing tracing.
    */
   public async requestKYCData(options: RequestKYCDataOptions): Promise<KYCDataResponse> {
-    // HOW: Retrieve the validated configuration object (triggers validation if first access).
-    const config = bridgeConfig;
+    // HOW: Retrieve the scoped provider configuration from the execution context.
+    // WHY: Centralizes provider-specific settings like URLs and permission endorsements.
+    const config = this.context.config.providers.bridge;
 
     // HOW: Log the request parameters after stripping sensitive PII from the trace.
     this.context.logger.debug({ options: maskData(options) }, 'Requesting KYC data from Bridge');
@@ -52,7 +53,7 @@ export class BridgeFiatRailsProvider implements IFiatRailsProvider {
     const response = await fetch(`${config.url}/kyc_links`, {
       method: 'POST', // WHY IT WAS IMPLEMENTED THIS WAY: Financial link creation requires state mutation.
       headers: {
-        'Api-Key': config.apiKey, // WHY: Authenticates our platform with Bridge.
+        'Api-Key': bridgeConfig.apiKey, // WHY: Authenticates our platform with Bridge.
         'Content-Type': 'application/json', // WHY: Mandatory for JSON-based REST APIs.
         'Idempotency-Key': options.idempotency_key, // WHY: Prevents double-processing on network retries.
       },
@@ -100,7 +101,8 @@ export class BridgeFiatRailsProvider implements IFiatRailsProvider {
    */
   public async requestTosLink(options: RequestTosLinkOptions): Promise<TosLinkResponse> {
     // HOW: Ensure configuration is available.
-    const config = bridgeConfig;
+    // WHY: Use the provider-scoped configuration from the application context.
+    const config = this.context.config.providers.bridge;
 
     // HOW: Trace the request with PII masking.
     this.context.logger.debug({ options: maskData(options) }, 'Requesting ToS link from Bridge');
@@ -109,7 +111,7 @@ export class BridgeFiatRailsProvider implements IFiatRailsProvider {
     const response = await fetch(`${config.url}/customers/tos_links`, {
       method: 'POST', // WHY: State mutation required.
       headers: {
-        'Api-Key': config.apiKey, // WHY: Authorized caller verification.
+        'Api-Key': bridgeConfig.apiKey, // WHY: Authorized caller verification.
         'Content-Type': 'application/json', // WHY: Standard protocol.
         'Idempotency-Key': options.idempotency_key, // WHY: Guard against duplicate agreements.
       },

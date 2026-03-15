@@ -1,6 +1,6 @@
 @namespace("com.enytc.amaterasu.cashflows.kyc.v1")
 protocol Webhook {
-  record Webhook {
+  record Event {
     string session_id;
     string status;
     string webhook_type;

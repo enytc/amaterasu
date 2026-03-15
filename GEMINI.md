@@ -20,7 +20,8 @@ This document defines the absolute engineering standards, architectural patterns
 
 1. **Production-Ready Quality:** All code must be performant, safe, modular, and highly readable.
 2. **Standardization:** Adhere strictly to existing architectural patterns. If a pattern exists in `/framework`, use it.
-3. **Hyper-Documentation:** Every single line of code MUST be commented to explain **HOW** it works and **WHY** it was implemented that way. Every import MUST have a comment explaining its purpose.
+3. **Deep Thinking & Edge Cases:** Never perform shallow implementations. You must think deeply about every change, identifying potential edge cases, breaking changes, or hidden bugs. Production-grade code is defined not just by the implementation, but by its resilience and correctness across all possible scenarios.
+4. **Hyper-Documentation:** Every single line of code MUST be commented to explain **HOW** it works and **WHY** it was implemented that way. Every import MUST have a comment explaining its purpose.
 4. **Type Safety:** Never use `any`. Use precise TypeScript types/interfaces for everything, including domain requests/responses and Kafka payloads.
 5. **Absolute Imports:** Use `@*` aliases for all imports. Relative paths (e.g., `../`, `./`) are strictly forbidden.
 6. **No Rushing:** Quality is prioritized over speed. Analyze every decision carefully.

@@ -117,6 +117,13 @@ const env = cleanEnv(process.env, {
   EXPO_ACCESS_TOKEN: str(),
 
   // --------------------------------------------------------------------------
+  // Bridge Fiat Rails Configs
+  // --------------------------------------------------------------------------
+  BRIDGE_URL: str(),
+  BRIDGE_ENDORSEMENTS: str(),
+  BRIDGE_WEBHOOK_PUBLIC_KEY: str(),
+
+  // --------------------------------------------------------------------------
   // Business Logic Defaults
   // --------------------------------------------------------------------------
   I18N_DEFAULT_LOCALE: str({ default: 'pt' }),
@@ -193,6 +200,11 @@ interface ExternalProvidersConfig {
     kms: string;
     fiatRails: string;
     identity: string;
+  };
+  bridge: {
+    url: string;
+    endorsements: string[];
+    webhookPublicKey: string;
   };
   resend: { fromEmail: string; apiKey: string };
   appStore: { teamId: string; bundleId: string; environment: boolean };
@@ -296,6 +308,11 @@ const configurations: IConfiguration = {
       kms: env.KMS_PROVIDER,
       fiatRails: env.FIAT_RAILS_PROVIDER,
       identity: env.IDENTITY_PROVIDER,
+    },
+    bridge: {
+      url: env.BRIDGE_URL,
+      endorsements: env.BRIDGE_ENDORSEMENTS.split(','), // HOW: Splits CSV from ENV into a usable array.
+      webhookPublicKey: unescape(env.BRIDGE_WEBHOOK_PUBLIC_KEY),
     },
     resend: {
       fromEmail: env.RESEND_FROM_EMAIL,

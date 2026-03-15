@@ -361,6 +361,25 @@ services:
           cpus: "0.1"
           memory: 128M
 
+  "fiat-rails-webhook-processor":
+    image: amaterasu:dev
+    env_file:
+      - .env.development
+    environment:
+      - SERVICE_TYPE=consumer
+      - SERVICE_NAME=domains.cashflows.operator.consumers.fiat-rails-webhook-processor
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+
   # ----------------------------------------------------------------------------
   # Framework: Consumers
   # ----------------------------------------------------------------------------
