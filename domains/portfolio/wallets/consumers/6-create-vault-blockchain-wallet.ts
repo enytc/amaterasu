@@ -114,7 +114,7 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
         providerId: wallet.id, // ID returned by the provider.
         address: wallet.public_address, // Public blockchain address.
         network: wallet.network, // Transaction network (e.g., MAINNET).
-        encryptedWalletData: kmsResult.ciphertext, // Encrypted keys.
+        encryptedVaultWalletData: kmsResult.ciphertext, // Encrypted keys.
       },
       metadata: payload.metadata, // Maintain context continuity.
     };

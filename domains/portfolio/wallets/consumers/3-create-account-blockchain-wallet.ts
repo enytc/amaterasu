@@ -114,7 +114,7 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
         providerId: wallet.id, // ID returned by the wallet provider.
         address: wallet.public_address, // The generated blockchain public address.
         network: wallet.network, // The network the wallet was created on (e.g., MAINNET, TESTNET).
-        encryptedWalletData: kmsResult.ciphertext, // Encrypted keys.
+        encryptedAccountWalletData: kmsResult.ciphertext, // Encrypted keys.
       },
       metadata: payload.metadata, // Maintain context continuity.
     };
