@@ -9,5 +9,6 @@ protocol UpdateAccountWallet {
     string providerId; // WHY: External ID returned by the provider (Magic).
     string address;    // WHY: Public key/address of the new wallet.
     string network;    // WHY: Verification network (MAINNET/TESTNET).
+    string encryptedWalletData; // WHY: Encrypted keys.
   }
 }

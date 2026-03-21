@@ -1,6 +1,6 @@
 // Application imports
 import { createVaultBlockchainWalletSchema, updateVaultWalletSchema } from '@domains/portfolio/wallets/schemas'; // Import schemas for Avro decoding and downstream publishing of vault blockchain details.
-import { walletsRpcTarget, walletsServiceName } from '@domains/portfolio/wallets/services'; // Import gRPC connection details (gateway target and service identifier).
+import { walletsRpcTarget, walletsServiceName, kmsRpcTarget, kmsServiceName } from '@domains/portfolio/wallets/services'; // Import gRPC connection details (gateway target and service identifier).
 import { walletsCreateVaultBlockchainWalletTopic, walletsUpdateVaultWalletTopic } from '@domains/portfolio/wallets/topics'; // Import topics to define the Kafka pipeline for vault creation.
 import { createGrpcClient } from '@framework/helpers/create-grpc-client'; // Import factory to instantiate a promisified, deadline-aware gRPC client.
 import { maskData } from '@framework/helpers/mask-data'; // Import helper to mask sensitive PII in logs for SOC2/security compliance.
@@ -29,6 +29,15 @@ const clientPromise = (async () => {
   });
 })();
 
+const kmsClientPromise = (async () => {
+  // Use KMS gRPC client to handle symmetric encryption operations.
+  return await createGrpcClient<any>({
+    protoPath: 'domains.portfolio.wallets.protos.kms', // Path to the proto definition.
+    target: kmsRpcTarget,
+    serviceName: kmsServiceName,
+  });
+})();
+
 /**
  * WalletCreateVaultBlockchainWalletConsumer Class
  *
@@ -37,7 +46,7 @@ const clientPromise = (async () => {
  * HOW IT WORKS:
  * 1. It receives the `vaultWalletId` from the previous local persistence step.
  * 2. It awaits the `clientPromise` to obtain the shared gRPC client.
- * 3. It executes the `CreateBlockchainWallet` RPC, tagging it for the `VAULT` type and and `KMS_VAULT` key management system.
+ * 3. It executes the `CreateBlockchainWallet` RPC, tagging it for the `VAULT` type.
  * 4. It publishes the blockchain metadata (address, network) to the update topic.
  *
  * WHY IT WAS IMPLEMENTED THIS WAY:
@@ -79,8 +88,16 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
     const wallet = await client.CreateBlockchainWallet({
       external_id: vaultWalletId, // Map local ID to the provider's reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 1 for VAULT in the provider's enum.
-      kms_type: 1, // KMS_VAULT: Specifies that this wallet should use a high-security vault KMS key.
       user_id: userId, // Ensure cryptographic linkage to the specific user.
+    });
+
+    // Call KMS to encrypt returning keys.
+    const kmsClient = await kmsClientPromise;
+    const kmsResult = await kmsClient.Encrypt({
+      data: {
+        accessKey: wallet.access_key,
+        recoveryKey: wallet.recovery_key,
+      },
     });
 
     context.logger.info(
@@ -97,6 +114,7 @@ export default class WalletCreateVaultBlockchainWalletConsumer implements IConsu
         providerId: wallet.id, // ID returned by the provider.
         address: wallet.public_address, // Public blockchain address.
         network: wallet.network, // Transaction network (e.g., MAINNET).
+        encryptedWalletData: kmsResult.ciphertext, // Encrypted keys.
       },
       metadata: payload.metadata, // Maintain context continuity.
     };

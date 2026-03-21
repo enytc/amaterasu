@@ -5,8 +5,7 @@ import { PrismaClient, WalletGroupType, WalletStatus, WalletType } from '@prisma
 import { maskData } from '@framework/helpers/mask-data'; // WHY: Security utility to prevent logging unencrypted sensitive information.
 import type { Context } from '@framework/interfaces/context'; // Universal dependency container.
 import { Implementation, ImplementationMode } from '@framework/interfaces/implementation'; // Base logic and mode classification.
-import { createKMSProvider } from '@shared/adapters/kms/factory'; // WHY: Factory to instantiate secure key management adapters.
-import { IKMSProvider, KMSType } from '@shared/adapters/kms/interface'; // WHY: Contract for hardware-backed secret storage.
+
 import { createWalletProvider } from '@shared/adapters/wallet/factory'; // WHY: Factory for blockchain-agnostic wallet operations.
 import { CreatedWallet, IWalletProvider } from '@shared/adapters/wallet/interface'; // Unified wallet representation from provider.
 import { generateHashedContext } from '@shared/helpers/hashed-context'; // WHY: Helper to create deterministic, salted entropy for key derivation.
@@ -39,7 +38,6 @@ export type VaultParams = {
 export class WalletImplementation extends Implementation<Context> {
   private prisma: PrismaClient;
   private walletProvider: IWalletProvider;
-  private kmsProvider: IKMSProvider;
 
   /**
    * constructor
@@ -53,7 +51,6 @@ export class WalletImplementation extends Implementation<Context> {
     // 1. Dependency Initialization.
     // WHY: In-memory factory calls are preferred over direct instantiation to allow for environment-based provider swapping (e.g., Mock vs. Magic).
     this.walletProvider = createWalletProvider(this.context);
-    this.kmsProvider = createKMSProvider(this.context);
   }
 
   /**
@@ -155,18 +152,16 @@ export class WalletImplementation extends Implementation<Context> {
    * 1. Validates dependencies and retrieves the correct wallet group ID.
    * 2. Generates a deterministic encryption context to prevent replay/collision attacks.
    * 3. Calls the wallet provider (e.g., Magic) to generate the actual blockchain account.
-   * 4. Securely stores the sensitive keys in KMS using a retry mechanism for resilience.
-   * 5. Strips sensitive keys from the return payload to prevent accidental exposure.
+   * 4. Returns wallet details including encrypted keys that will be handled securely by the caller.
    *
    * @param externalId The internal record ID to correlate with the provider (used as resourceId).
    * @param type The wallet group type used for business logic tagging.
-   * @param kmsType The KMS scope (ACCOUNT or VAULT) used to fetch secrets.
    * @param requestUserId Explicitly provided user ID (required for gRPC/Consumer flows where context.currentUser is synthetic).
-   * @returns The created wallet details from the provider, strictly stripped of sensitive keys.
+   * @returns The created wallet details from the provider, including encrypted access keys.
    */
-  public async createBlockchainWallet(externalId: string, type: WalletGroupType, kmsType: KMSType, requestUserId?: string): Promise<Omit<CreatedWallet, 'accessKey' | 'recoveryKey'>> {
-    if (!this.walletProvider || !this.kmsProvider) {
-      throw new Error('Required providers (Wallet or KMS) are not initialized in context');
+  public async createBlockchainWallet(externalId: string, type: WalletGroupType, requestUserId?: string): Promise<CreatedWallet> {
+    if (!this.walletProvider) {
+      throw new Error('Wallet provider is not initialized in context');
     }
 
     const userId = requestUserId || this.context.currentUser?.id;
@@ -174,7 +169,7 @@ export class WalletImplementation extends Implementation<Context> {
       throw new Error('User not authenticated for wallet creation');
     }
 
-    this.context.logger.info({ externalId, type, kmsType, userId }, 'Initiating secure blockchain wallet creation pipeline...');
+    this.context.logger.info({ externalId, type, userId }, 'Initiating secure blockchain wallet creation pipeline...');
 
     // 1. Retrieve the wallet group ID
     const walletGroup = await this.prisma.walletGroups.findFirst({
@@ -212,67 +207,13 @@ export class WalletImplementation extends Implementation<Context> {
       throw error; // Fail fast: propagate the exact provider error so the consumer can handle/retry it.
     }
 
-    // 4. The Cryptographic Boundary: Store secrets in KMS with high resilience.
-    // If the provider succeeds but KMS fails, we risk holding "orphaned" keys in RAM.
-    const secretData: Record<string, string> = { encryptionContext };
-    if (wallet.accessKey) secretData.accessKey = wallet.accessKey;
-    if (wallet.recoveryKey) secretData.recoveryKey = wallet.recoveryKey;
-
-    let kmsSuccess = false;
-    let kmsAttempts = 0;
-    const maxKmsAttempts = 3;
-
-    // WHY: A user can own multiple Vault wallets. Using strictly the `userId` as the KMS path would overwrite
-    // the previous vault's keys, permanently destroying access to the old wallet's assets.
-    // [!] NOTE: Path selection is now handled internally by the KMS provider to standardize security across domains.
-
-    try {
-      while (!kmsSuccess && kmsAttempts < maxKmsAttempts) {
-        kmsAttempts++;
-        try {
-          await this.kmsProvider.storeSecret(userId, kmsType, secretData);
-          kmsSuccess = true;
-          this.context.logger.info({ externalId, kmsType, attempt: kmsAttempts }, 'Wallet secrets securely anchored in KMS');
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          // Security: KMS errors should be handled with care regarding error object leakage.
-          this.context.logger.debug({ error: maskData(error), externalId, attempt: kmsAttempts }, 'KMS storage failure technical details');
-          this.context.logger.warn({ message: errorMessage, externalId, attempt: kmsAttempts }, 'Transient failure storing secrets in KMS');
-
-          if (kmsAttempts < maxKmsAttempts) {
-            // Exponential backoff: 500ms, 1000ms with jitter
-            const jitter = Math.random() * 200;
-            await new Promise((resolve) => setTimeout(resolve, 500 * kmsAttempts + jitter));
-          }
-        }
-      }
-
-      if (!kmsSuccess) {
-        // CRITICAL FAILURE: We generated a wallet but failed to store the keys after retries.
-        // This requires immediate operational intervention. The keys will be lost when the process exits.
-        this.context.logger.fatal(
-          { externalId, userId, kmsType },
-          'CRITICAL SECURITY EVENT: Wallet created on blockchain, but keys could not be persisted to KMS after retries. Keys are currently orphaned in memory and will be lost!',
-        );
-        throw new Error(`CRITICAL: Failed to persist wallet secrets to KMS. Manual intervention required for externalId: ${externalId}`);
-      }
-    } finally {
-      // SECURITY: Aggressively obliterate sensitive key material from memory references immediately after the KMS storage sequence concludes (whether by success or catastrophic failure).
-      // WHY: In V8 JavaScript, simply setting a string to '' creates a new empty string, leaving the old key in the heap until Garbage Collection.
-      // Using the 'delete' operator completely breaks the hidden class reference, ensuring the object immediately releases the memory pointer, drastically reducing the exposure window against memory-dump attacks.
-      delete wallet.accessKey;
-      delete wallet.recoveryKey;
-      delete secretData.accessKey;
-      delete secretData.recoveryKey;
-      delete secretData.encryptionContext;
-    }
-
-    // 5. Strip sensitive data before returning to the rest of the application.
-    // This strictly enforces that keys do not accidentally leak into logs, Kafka messages, or DBs.
+    // 4. Return wallet details including encrypted keys.
     return {
       id: wallet.id,
       publicAddress: wallet.publicAddress,
       network: wallet.network,
+      accessKey: wallet.accessKey,
+      recoveryKey: wallet.recoveryKey,
     };
   }
 

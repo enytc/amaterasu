@@ -81,6 +81,6 @@ export default class KYCRoute implements IRoute {
 
     // 3. Responds immediately.
     // WHY: External providers often have short timeouts and will retry if we don't respond quickly.
-    return requestContext.json({ success: true }, 200);
+    return requestContext.json({ received: true }, 200);
   }
 }

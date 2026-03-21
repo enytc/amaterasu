@@ -48,6 +48,7 @@ export default class FiatRailsWebhookProcessorConsumer implements IConsumer {
     context.logger.info({ event_type }, 'Initiating fiat rails webhook event processing...');
 
     let parsedEventObject: Record<string, unknown> | null = null;
+
     if (event_object) {
       try {
         parsedEventObject = JSON.parse(event_object);
@@ -62,6 +63,8 @@ export default class FiatRailsWebhookProcessorConsumer implements IConsumer {
     if (!customerId) {
       // WHY: If we can't identify the customer, we can't safely reconcile the state.
       context.logger.warn({ event_category }, 'Could not extract customer ID from fiat rails event payload');
+
+      throw new Error('Could not extract customer ID from fiat rails event payload');
     }
 
     // 1. Route based on event type.

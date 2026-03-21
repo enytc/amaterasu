@@ -1,6 +1,6 @@
 // Application imports
 import { createAccountBlockchainWalletSchema, updateAccountWalletSchema } from '@domains/portfolio/wallets/schemas'; // Import schemas for Avro decoding of input and encoding of output.
-import { walletsRpcTarget, walletsServiceName } from '@domains/portfolio/wallets/services'; // Import gRPC connection details (target URL and service name).
+import { walletsRpcTarget, walletsServiceName, kmsRpcTarget, kmsServiceName } from '@domains/portfolio/wallets/services'; // Import gRPC connection details (gateway target and service name).
 import { walletsCreateAccountBlockchainWalletTopic, walletsUpdateAccountWalletTopic } from '@domains/portfolio/wallets/topics'; // Import topics to define the Kafka pipeline stage.
 import { createGrpcClient } from '@framework/helpers/create-grpc-client'; // Import factory to create a Promisified, deadline-aware gRPC client.
 import { maskData } from '@framework/helpers/mask-data'; // Import helper to mask sensitive PII in logs for security compliance.
@@ -26,6 +26,15 @@ const clientPromise = (async () => {
     protoPath: 'domains.portfolio.wallets.protos.wallet', // Path to the proto definition.
     target: walletsRpcTarget, // Distributed DNS or local address of the wallet service.
     serviceName: walletsServiceName, // The specific service definition within the proto.
+  });
+})();
+
+const kmsClientPromise = (async () => {
+  // Use KMS gRPC client to handle symmetric encryption operations.
+  return await createGrpcClient<any>({
+    protoPath: 'domains.portfolio.wallets.protos.kms', // Path to the proto definition.
+    target: kmsRpcTarget,
+    serviceName: kmsServiceName,
   });
 })();
 
@@ -76,12 +85,19 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
     const client = await clientPromise;
 
     // Call the external Wallet Service via gRPC.
-    // HOW: We map the local WalletGroupType to the numeric enums required by the gRPC proto.
     const wallet = await client.CreateBlockchainWallet({
       external_id: accountWalletId, // Map our local ID to the provider's external reference.
       type: type === WalletGroupType.ACCOUNT ? 0 : 1, // 0 for ACCOUNT, 1 for VAULT in the current proto definition.
-      kms_type: 0, // KMS_ACCOUNT: Specifies that this wallet should use the account-level KMS key.
       user_id: userId, // Ensure cryptographic linkage to the specific user.
+    });
+
+    // Call KMS to encrypt returning keys.
+    const kmsClient = await kmsClientPromise;
+    const kmsResult = await kmsClient.Encrypt({
+      data: {
+        accessKey: wallet.access_key,
+        recoveryKey: wallet.recovery_key,
+      },
     });
 
     context.logger.info(
@@ -98,6 +114,7 @@ export default class WalletCreateAccountBlockchainWalletConsumer implements ICon
         providerId: wallet.id, // ID returned by the wallet provider.
         address: wallet.public_address, // The generated blockchain public address.
         network: wallet.network, // The network the wallet was created on (e.g., MAINNET, TESTNET).
+        encryptedWalletData: kmsResult.ciphertext, // Encrypted keys.
       },
       metadata: payload.metadata, // Maintain context continuity.
     };

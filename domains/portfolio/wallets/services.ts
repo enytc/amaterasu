@@ -18,3 +18,15 @@ export const walletsRpcTarget = 'portfolio-wallets-rpc:50051';
  * WHY: Logical service identifier used for proto-buffer binding.
  */
 export const walletsServiceName = 'WalletService';
+
+/**
+ * kmsRpcTarget
+ * WHY: Dedicated gRPC endpoint for KMS operations.
+ */
+export const kmsRpcTarget = 'portfolio-wallets-kms-rpc:50051';
+
+/**
+ * kmsServiceName
+ * WHY: Logical service identifier used for KmsService binding.
+ */
+export const kmsServiceName = 'KmsService';

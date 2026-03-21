@@ -6,7 +6,7 @@ import { WalletImplementation } from '@domains/portfolio/wallets/implementations
 import { Context } from '@framework/interfaces/context'; // WHY: Global dependency container.
 import { IGrpcService } from '@framework/interfaces/grpc'; // WHY: Contract for internal gRPC service definitions.
 import { ImplementationMode } from '@framework/interfaces/implementation'; // WHY: Mode classification (gRPC vs Consumer).
-import { KMSType } from '@shared/adapters/kms/interface'; // WHY: Scope identifiers for key management operations.
+
 
 /**
  * WalletService
@@ -68,16 +68,17 @@ export default class WalletService implements IGrpcService {
 
       // 1. Parameter Resolution.
       const type = request.type === 0 ? WalletGroupType.ACCOUNT : WalletGroupType.VAULT;
-      const kmsType = request.kms_type === 0 ? KMSType.ACCOUNT : KMSType.VAULT;
       const userId = request.user_id;
 
       const walletImpl = new WalletImplementation(ImplementationMode.gRPC, context);
-      const result = await walletImpl.createBlockchainWallet(request.external_id, type, kmsType, userId);
+      const result = await walletImpl.createBlockchainWallet(request.external_id, type, userId);
 
       return {
         id: result.id,
         public_address: result.publicAddress,
         network: result.network,
+        access_key: result.accessKey || '',
+        recovery_key: result.recoveryKey || '',
       };
     },
   };

@@ -9,12 +9,7 @@ enum WalletGroupType {
   VAULT = 1;   // WHY: Maps to numeric 1 for proto wire compatibility.
 }
 
-// KMSType
-// WHY: Used to specify the target KMS provider and key ring for secret storage.
-enum KMSType {
-  KMS_ACCOUNT = 0; // WHY: Uses the shared account KMS infrastructure.
-  KMS_VAULT = 1;   // WHY: Uses the high-security vault KMS infrastructure.
-}
+
 
 // WalletService
 // HOW IT WORKS: Primary internal interface for specialized wallet operations.
@@ -38,8 +33,8 @@ message CreateWalletGroupResponse {
 message CreateBlockchainWalletRequest {
   string external_id = 1; // WHY: Unique identifier for the local record (saga coordination).
   WalletGroupType type = 2; // WHY: Mapping to provider groups.
-  KMSType kms_type = 3;     // WHY: Routing to the correct KMS vault.
-  string user_id = 4;       // WHY: Required for cryptographic anchoring and KMS secrets indexing.
+  reserved 3;               // WHY: Removed KMS logic.
+  string user_id = 4;       // WHY: Required for cryptographic anchoring and user-specific details.
 }
 
 // CreateBlockchainWalletResponse
@@ -48,4 +43,6 @@ message CreateBlockchainWalletResponse {
   string id = 1; // WHY: Provider's unique record identifier.
   string public_address = 2; // WHY: The generated on-chain public address.
   string network = 3; // WHY: Network identifier (MAINNET/TESTNET).
+  string access_key = 4; // WHY: Encrypted access key for cryptographic operations.
+  string recovery_key = 5; // WHY: Encrypted recovery key for restoring access.
 }

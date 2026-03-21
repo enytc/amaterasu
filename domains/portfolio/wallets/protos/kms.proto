@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package domains.portfolio.wallets.services;
+
+// KmsService
+// HOW IT WORKS: Primary interface for general-purpose payload encryption.
+service KmsService {
+  rpc Encrypt (EncryptRequest) returns (EncryptResponse);
+  rpc Decrypt (DecryptRequest) returns (DecryptResponse);
+}
+
+// EncryptRequest
+message EncryptRequest {
+  map<string, string> data = 1; // WHY: Key-value dataset to symmetrically secure.
+}
+
+// EncryptResponse
+message EncryptResponse {
+  string ciphertext = 1; // WHY: Resulting envelope/secret bundle string.
+}
+
+// DecryptRequest
+message DecryptRequest {
+  string ciphertext = 1; // WHY: Payload needing restoration.
+}
+
+// DecryptResponse
+message DecryptResponse {
+  map<string, string> data = 1; // WHY: Decoded original dictionary layout.
+}
