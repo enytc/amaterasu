@@ -3,10 +3,27 @@ syntax = "proto3";
 package domains.portfolio.wallets.services;
 
 // KmsService
-// HOW IT WORKS: Primary interface for general-purpose payload encryption.
+// HOW IT WORKS: Primary interface for general-purpose payload encryption and secret indexing.
 service KmsService {
   rpc Encrypt (EncryptRequest) returns (EncryptResponse);
   rpc Decrypt (DecryptRequest) returns (DecryptResponse);
+  rpc StoreSecret (StoreSecretRequest) returns (StoreSecretResponse);
+  rpc GetSecret (GetSecretRequest) returns (GetSecretResponse);
+}
+
+// KMSType
+// WHY: Identifies the scope of operation for KMS storage algorithms.
+enum KMSType {
+  KMS_ACCOUNT = 0;
+  KMS_VAULT = 1;
+}
+
+// KMSSecretData
+// HOW: Encapsulates secure access strings.
+message KMSSecretData {
+  string access_key = 1;
+  string recovery_key = 2;
+  string encryption_context = 3;
 }
 
 // EncryptRequest
@@ -27,4 +44,25 @@ message DecryptRequest {
 // DecryptResponse
 message DecryptResponse {
   map<string, string> data = 1; // WHY: Decoded original dictionary layout.
+}
+
+// StoreSecretRequest
+message StoreSecretRequest {
+  string user_id = 1; // WHY: Owner index.
+  KMSType type = 2;   // WHY: Strategy categorization index.
+  KMSSecretData data = 3; // WHY: Key items payload.
+}
+
+// StoreSecretResponse
+message StoreSecretResponse {}
+
+// GetSecretRequest
+message GetSecretRequest {
+  string user_id = 1; // WHY: Owner index.
+  KMSType type = 2;   // WHY: Strategy categorization index.
+}
+
+// GetSecretResponse
+message GetSecretResponse {
+  KMSSecretData data = 1; // WHY: Restored keys.
 }

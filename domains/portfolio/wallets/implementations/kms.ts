@@ -1,5 +1,5 @@
 // Module imports
-import { IKMSProvider } from '@shared/adapters/kms/interface'; // WHY: Contract for hardware-backed secret storage.
+import { IKMSProvider, KMSType, KMSSecretData } from '@shared/adapters/kms/interface'; // WHY: Contract for hardware-backed secret storage.
 import { createKMSProvider } from '@shared/adapters/kms/factory'; // WHY: Factory to instantiate secure key management adapters.
 
 // Application imports
@@ -52,5 +52,23 @@ export class KMSImplementation extends Implementation<Context> {
   public async decrypt(ciphertext: string): Promise<Record<string, string>> {
     this.context.logger.info('KMS Implementation: Decrypting ciphertext payload...');
     return await this.kmsProvider.decrypt(ciphertext);
+  }
+
+  /**
+   * storeSecret
+   * HOW: Delegates secret storage to the KMS provider.
+   */
+  public async storeSecret(userId: string, type: KMSType, data: KMSSecretData): Promise<void> {
+    this.context.logger.info({ userId, type }, 'KMS Implementation: Storing secret...');
+    await this.kmsProvider.storeSecret(userId, type, data);
+  }
+
+  /**
+   * getSecret
+   * HOW: Delegates secret retrieval to the KMS provider.
+   */
+  public async getSecret(userId: string, type: KMSType): Promise<KMSSecretData> {
+    this.context.logger.info({ userId, type }, 'KMS Implementation: Retrieving secret...');
+    return await this.kmsProvider.getSecret(userId, type);
   }
 }

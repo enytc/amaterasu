@@ -1,5 +1,6 @@
 // Module imports
 import { KMSImplementation } from '@domains/portfolio/wallets/implementations/kms'; // WHY: Business logic implementation for KMS operations.
+import { KMSType, KMSSecretData } from '@shared/adapters/kms/interface'; // WHY: Interfaces for key management structures.
 
 // Application imports
 import { Context } from '@framework/interfaces/context'; // WHY: Global dependency container.
@@ -51,6 +52,47 @@ export default class KmsService implements IGrpcService {
 
       return {
         data: result,
+      };
+    },
+
+    /**
+     * StoreSecret
+     * HOW: Maps gRPC parameters to internal secret data structure.
+     */
+    StoreSecret: async (context: Context, request: any) => {
+      context.logger.info('gRPC: StoreSecret called');
+      const kmsImpl = new KMSImplementation(ImplementationMode.gRPC, context);
+      
+      const data: KMSSecretData = {
+        accessKey: request.data?.access_key,
+        recoveryKey: request.data?.recovery_key,
+        encryptionContext: request.data?.encryption_context,
+      };
+
+      const type = request.type === 0 ? KMSType.ACCOUNT : KMSType.VAULT;
+
+      await kmsImpl.storeSecret(request.user_id, type, data);
+
+      return {};
+    },
+
+    /**
+     * GetSecret
+     * HOW: Retrieves secret and maps back to gRPC response layout.
+     */
+    GetSecret: async (context: Context, request: any) => {
+      context.logger.info('gRPC: GetSecret called');
+      const kmsImpl = new KMSImplementation(ImplementationMode.gRPC, context);
+      
+      const type = request.type === 0 ? KMSType.ACCOUNT : KMSType.VAULT;
+      const result = await kmsImpl.getSecret(request.user_id, type);
+
+      return {
+        data: {
+          access_key: result.accessKey || '',
+          recovery_key: result.recoveryKey || '',
+          encryption_context: result.encryptionContext || '',
+        },
       };
     },
   };
